@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import type { OpenCode } from "@opencode/sdk"
 
-type CredentialEntry = Awaited<ReturnType<OpenCode.Interface["credential"]["create"]>>
+export type CredentialEntry = Awaited<ReturnType<OpenCode.Interface["credential"]["create"]>>
 
 // `opencode auth export` prints the credentials that `opencode auth login` stored, secrets included.
 function exportCliCredentials(): Promise<CredentialEntry[]> {
@@ -29,9 +29,10 @@ function exportCliCredentials(): Promise<CredentialEntry[]> {
 export async function importCliCredentials(
   create: OpenCode.Interface["credential"]["create"],
   integrations: ReadonlyArray<string>,
+  read: () => Promise<CredentialEntry[]> = exportCliCredentials,
 ): Promise<string[]> {
   const imported: string[] = []
-  for (const entry of await exportCliCredentials()) {
+  for (const entry of await read()) {
     if (!integrations.includes(entry.integrationID)) continue
     await create({ integrationID: entry.integrationID, label: entry.label, value: entry.value, activate: true })
     imported.push(entry.integrationID)

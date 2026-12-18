@@ -92,11 +92,11 @@ checkout with `bun install` (338 packages):
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 6 tests, 50/50 runs each (300/300), about 6.6 s |
+| `bun run test` | 11 tests, 50/50 runs each (550/550), about 11 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 11 model tests, 550/550 runs (5 fixture tests + 6 in `tests/`) |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 16 model tests, 800/800 runs (5 fixture tests + 11 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `bun run models` / `bun run agents-check` | 10 free models on `opencode` / 7 agents |
 
@@ -135,9 +135,11 @@ OpenCode CLI credentials, which this lab does not hold. The Windows-machine obse
   `opencode_console` MCP server fails to authenticate in the host (401, `needs_auth`). Harmless, but noisy.
 - **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
-  recorded/synthetic output, CLI argument parsing and card rendering (`bun run test`). It does not cover live
-  `runTear`/`runStrobeBench` subprocess execution, git base detection, file discovery, the agent tools or the
-  embedded host helpers. `tools-check` only smoke-tests the three tools against the sample fixture.
+  recorded/synthetic output, CLI argument parsing, card rendering, git base detection, file discovery, the three
+  agent tools through a fake host with injected runners, and embedded-host helpers (timeouts, settling, model waits,
+  execution/quiet events, credential filtering) without real credentials or models. It does not cover live
+  `runTear`/`runStrobeBench` subprocess execution, spawning `opencode auth export`, or an embedded host with real
+  credentials/models. `tools-check` smoke-tests the three tools against the sample fixture.
 - **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
   `%LOCALAPPDATA%\strobe\builds\` on Windows (on Linux, `~/.local/share/strobe/builds/`) and registers it as a git
   worktree of the repository; experiments are kept under the same directory's `experiments/`.
@@ -158,7 +160,7 @@ OpenCode CLI credentials, which this lab does not hold. The Windows-machine obse
 | `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
 | `src/tools.ts` | The three agent tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
-| `tests/*.tear.ts` | Model tests for proofkit's own decision, parsing, classification, CLI and card logic |
+| `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers and cards |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
 | `.opencode/plugins/proofkit/` | The plugin: tools plus the `/proof` command (`server.ts`, with a `package.json` naming its parts) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |

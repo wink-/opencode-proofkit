@@ -18,8 +18,19 @@ type PluginTool<I> = Omit<Tool.Info<any, undefined>, "execute"> & {
 
 const fence = (text: string) => "```\n" + text.trimEnd().split("\n").slice(-40).join("\n") + "\n```"
 
+// Tool functions overridable for tests; production uses the real implementations.
+export type ToolDeps = {
+  proof: typeof proof
+  writeProof: typeof writeProof
+  runTear: typeof runTear
+  runStrobeBench: typeof runStrobeBench
+  defaultBase: typeof defaultBase
+}
+
 // Tools for one host. Each tool runs in the directory of the session that called it.
-export function makeTools(host: ToolHost) {
+export function makeTools(host: ToolHost, overrides: Partial<ToolDeps> = {}) {
+  const deps: ToolDeps = { proof, writeProof, runTear, runStrobeBench, defaultBase, ...overrides }
+
   async function directoryOf(context: ToolContext): Promise<string> {
     const info = await host.session.get({ sessionID: context.sessionID })
     return info?.location?.directory ?? host.location.directory
@@ -33,8 +44,8 @@ export function makeTools(host: ToolHost) {
     input: { type: "object", properties: { base: { type: "string", description: "Git ref to compare performance against; omit for the default branch" } } },
     async execute(input, context) {
       await context.progress?.({ status: "running proofs" })
-      const report = await proof({ directory: await directoryOf(context), base: input.base })
-      const paths = writeProof(report, report.repo.root)
+      const report = await deps.proof({ directory: await directoryOf(context), base: input.base })
+      const paths = deps.writeProof(report, report.repo.root)
       return { content: `Proof card written to ${paths.card} and ${paths.json}.\n\n${renderCard(report)}` }
     },
   }
@@ -51,7 +62,7 @@ export function makeTools(host: ToolHost) {
     async execute(input, context) {
       await context.progress?.({ status: `tear test ${input.file}` })
       const directory = await directoryOf(context)
-      const result = await runTear({ directory, file: resolve(directory, input.file) })
+      const result = await deps.runTear({ directory, file: resolve(directory, input.file) })
       return {
         content: [
           `${result.file}: ${result.status}${result.tests.length ? ` (${result.tests.map((t) => `${t.passed}/${t.runs} runs passed`).join(", ")})` : ""}`,
@@ -77,8 +88,8 @@ export function makeTools(host: ToolHost) {
     async execute(input, context) {
       await context.progress?.({ status: `strobe ${input.file}` })
       const directory = await directoryOf(context)
-      const base = input.base === undefined ? defaultBase(directory) : input.base
-      const result = await runStrobeBench({ directory, file: resolve(directory, input.file), base })
+      const base = input.base === undefined ? deps.defaultBase(directory) : input.base
+      const result = await deps.runStrobeBench({ directory, file: resolve(directory, input.file), base })
       return {
         content: [`strobe ${result.file}: ${result.status}${result.warned ? " (warned)" : ""}`, result.report || fence(result.detail ?? "")].join(
           "\n\n",

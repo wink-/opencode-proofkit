@@ -30,8 +30,8 @@ export type ProofOptions = {
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git"])
-const isTearTarget = (path: string) => /\.(tear|system)\.tsx?$/.test(path)
-const isBench = (path: string) => /\.bench\.tsx?$/.test(path)
+export const isTearTarget = (path: string) => /\.(tear|system)\.tsx?$/.test(path)
+export const isBench = (path: string) => /\.bench\.tsx?$/.test(path)
 
 function* walk(root: string): Generator<string> {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -43,10 +43,18 @@ function* walk(root: string): Generator<string> {
   }
 }
 
+// Test and bench files under root, as absolute paths in sorted order. Dot-directories, node_modules and .git are skipped.
+export function discoverChecks(root: string): { tear: string[]; benches: string[] } {
+  const files = [...walk(root)].sort()
+  return { tear: files.filter(isTearTarget), benches: files.filter(isBench) }
+}
+
 // The branch a change will be merged into: origin's default branch when git knows it, else a common name.
 export function defaultBase(root: string): string | null {
   const origin = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-  const candidates = origin ? [origin, origin.replace(/^origin\//, "")] : ["origin/main", "main", "origin/master", "master"]
+  const common = ["origin/main", "main", "origin/master", "master"]
+  // If origin/HEAD points at a ref that no longer exists, fall through to the common names.
+  const candidates = origin ? [...new Set([origin, origin.replace(/^origin\//, ""), ...common])] : common
   for (const candidate of candidates) {
     if (git(root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`)) return candidate
   }
@@ -74,10 +82,10 @@ export function summarize(verdict: Verdict, report: Pick<ProofReport, "tear" | "
 export async function proof(options: ProofOptions): Promise<ProofReport> {
   const { directory, runs } = options
   const root = git(directory, "rev-parse", "--show-toplevel") ?? directory
-  const files = [...walk(root)].sort()
+  const { tear: tearTargets, benches: benchTargets } = discoverChecks(root)
   const base = options.base === undefined ? defaultBase(root) : options.base
 
-  const tearFiles = options.skipTear ? [] : files.filter(isTearTarget)
+  const tearFiles = options.skipTear ? [] : tearTargets
   const tearResults: TearResult[] = []
   for (const file of tearFiles) tearResults.push(await runTear({ directory: root, file, runs }))
   const tearStatus: TearStatus =
@@ -93,7 +101,7 @@ export async function proof(options: ProofOptions): Promise<ProofReport> {
   const configured = existsSync(join(root, "strobe.json"))
   const strobeResults: StrobeResult[] = []
   if (configured && !options.skipStrobe) {
-    for (const file of files.filter(isBench)) strobeResults.push(await runStrobeBench({ directory: root, file, base }))
+    for (const file of benchTargets) strobeResults.push(await runStrobeBench({ directory: root, file, base }))
   }
   const strobeStatus: StrobeStatus = deriveStrobeStatus(configured, strobeResults)
 

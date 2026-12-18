@@ -12,13 +12,14 @@ export async function settled<T>(
   ready: (value: T) => boolean = () => true,
   ms = 30_000,
   quietFor = 2500,
+  pollMs = 500,
 ): Promise<T> {
   let value = await read()
   let changed = Date.now()
   for (const deadline = Date.now() + ms; ; ) {
     if (ready(value) && Date.now() - changed >= quietFor) return value
     if (Date.now() > deadline) return value
-    await sleep(500)
+    await sleep(pollMs)
     const next = await read()
     if (fingerprint(next) !== fingerprint(value)) changed = Date.now()
     value = next
@@ -37,6 +38,8 @@ export async function waitForModel(
   directory: string,
   model?: { providerID: string; id: string },
   ms = 60_000,
+  pollMs = 500,
+  quietMs = 3000,
 ): Promise<number> {
   const list = () => opencode.model.list({ location: { directory } })
   const key = (entry: { providerID: string; id: string }) => `${entry.providerID}/${entry.id}`
@@ -51,7 +54,8 @@ export async function waitForModel(
       (value) => `${value.count}|${value.chosen}`,
       (value) => value.count > 0 && value.chosen !== "" && value.listed,
       ms,
-      3000,
+      quietMs,
+      pollMs,
     )
     if (count === 0) throw new Error("no models loaded")
     if (!listed) throw new Error(`the host's default model ${chosen || "(none)"} is not in its catalog`)
@@ -61,7 +65,7 @@ export async function waitForModel(
   for (let catalog = await list(); ; ) {
     if (catalog.data.some((entry) => key(entry) === key(model))) return catalog.data.length
     if (Date.now() > deadline) throw new Error(`model ${key(model)} is not available to the embedded host`)
-    await sleep(500)
+    await sleep(pollMs)
     catalog = await list()
   }
 }
@@ -88,7 +92,7 @@ export function executionDone(opencode: OpenCode.Interface, sessionID: string): 
 // A session's turn can end while work it delegated to subagents is still running, so "the turn
 // finished" is not "the work finished". Resolves when no session in this host is running anything.
 // Subscribe before the work starts so that no run can be missed.
-export function quiet(opencode: OpenCode.Interface): { quiet: Promise<void>; stop: () => void } {
+export function quiet(opencode: OpenCode.Interface, delayMs = 500): { quiet: Promise<void>; stop: () => void } {
   const controller = new AbortController()
   const events = opencode.events.subscribe({ types: [...DONE, "session.execution.started"], signal: controller.signal })
   const running = new Set<string>()
@@ -103,12 +107,19 @@ export function quiet(opencode: OpenCode.Interface): { quiet: Promise<void>; sto
     }
   })()
   const quiet = (async () => {
-    await sleep(500)
+    await sleep(delayMs)
     while (running.size > 0) await new Promise<void>((resolve) => (woke = resolve))
     controller.abort()
     await watch.catch(() => {})
   })()
-  return { quiet, stop: () => controller.abort() }
+  return {
+    quiet,
+    stop: () => {
+      controller.abort()
+      running.clear()
+      woke?.()
+    },
+  }
 }
 
 export const withTimeout = <T>(promise: Promise<T>, ms: number, what: string): Promise<T> =>
