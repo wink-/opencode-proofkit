@@ -1,4 +1,4 @@
-# proofkit (working title)
+# proofkit
 
 A "proof-of-work" layer for changes made by coding agents. It is an [opencode](https://github.com/anomalyco/opencode)
 plugin whose `/proof` command runs every tear model test and every strobe bench in a repository, writes a
@@ -9,10 +9,36 @@ Built on Anomaly's opencode v2 SDK and plugin API, [tear](https://github.com/ano
 model tests) and [strobe](https://github.com/anomalyco/strobe) (statistical performance verdicts). All
 MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors.
 
+## Install
+
+Requirements: OpenCode V2 with a plugin API compatible with `@opencode/plugin` 2.6.3, Bun 1.4.5+ on `PATH` for
+the CLI and the tear/strobe tools, and git. Tested on Linux arm64 and Windows 11.
+
+- **OpenCode from GitHub (one line):**
+
+  ```sh
+  opencode plugin add github:wink-/opencode-proofkit#main
+  ```
+
+  This installs package `proofkit` into your global OpenCode configuration and loads plugin id `proofkit`, the
+  `/proof` command, and tools `proofkit_proof`, `proofkit_tear`, and `proofkit_strobe`.
+- **Local development:** clone the repository and run `bun install`. With this checkout open in OpenCode, the
+  plugin is auto-discovered from `.opencode/plugins/proofkit/`, which re-exports the same `src/plugin.ts` entry
+  the package exports. To load a checkout globally instead, add its absolute path to `plugins` in
+  `~/.config/opencode/opencode.json(c)` (or `$XDG_CONFIG_HOME/opencode/opencode.json(c)`):
+
+  ```jsonc
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "plugins": ["/absolute/path/to/opencode-proofkit"]
+  }
+  ```
+- **Command line only:** `bun install`, then `bun run proof --dir <repo>`.
+
 ## Use
 
-- **In opencode:** with this project open (the plugin is auto-discovered from `.opencode/plugins/`), type `/proof`.
-  The agent can also call the tools directly: `proofkit_proof`, `proofkit_tear`, `proofkit_strobe`.
+- **In OpenCode:** type `/proof` in a session. The agent can also call `proofkit_proof`, `proofkit_tear`, and
+  `proofkit_strobe` directly.
 - **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]`.
   Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or unproven.
 - **The agent that runs the fix loop must be allowed to edit.** The session's agent decides who fixes a
@@ -159,10 +185,11 @@ OpenCode CLI credentials, which this lab does not hold. The Windows-machine obse
 | `src/tear.ts`, `src/strobe.ts` | Run one tear target / one strobe bench and read the result |
 | `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
 | `src/tools.ts` | The three agent tools |
+| `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
 | `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers and cards |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
-| `.opencode/plugins/proofkit/` | The plugin: tools plus the `/proof` command (`server.ts`, with a `package.json` naming its parts) |
+| `.opencode/plugins/proofkit/` | Local auto-discovery wrapper re-exporting `src/plugin.ts` (`server.ts` and its `package.json`) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |
 | `src/embed.ts` | Embed opencode in-process and run one headless prompt |
 | `src/host-check.ts` | The whole loop on a real model: `/proof`, then the agent |
