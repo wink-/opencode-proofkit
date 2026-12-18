@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "proof": "bun src/cli.ts",
+    "test": "bun node_modules/@anomaly/tear/bin/tear.mjs test tests/verdict.tear.ts tests/strobe-classify.tear.ts tests/cli.tear.ts tests/card.tear.ts",
     "check": "tsc --noEmit -p .",
     "tools-check": "bun src/tools-check.ts",
     "host-check": "bun src/host-check.ts",
@@ -11,6 +12,7 @@
     "embed": "bun src/embed.ts",
     "auth-check": "bun src/auth-check.ts",
     "agents-check": "bun src/agents-check.ts",
+    "events-check": "bun src/events-check.ts",
     "models": "bun src/models.ts"
   },
   "dependencies": {

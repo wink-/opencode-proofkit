@@ -7,3 +7,4 @@ spikes/repos/
 PROOF.md
 proof.json
 spikes/*.log
+.tear-failures/

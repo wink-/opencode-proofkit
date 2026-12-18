@@ -11,5 +11,5 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", ".opencode/plugins"]
+  "include": ["src", "tests", ".opencode/plugins"]
 }

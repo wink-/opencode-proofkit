@@ -1,0 +1,315 @@
+import { choice, expect, host, test } from "@anomaly/tear/mbt"
+import { renderCard, type ProofReport } from "../src/proof"
+import type { StrobeResult } from "../src/strobe"
+import type { TearResult } from "../src/tear"
+
+type Action = { Render: { name: string; report: ProofReport } }
+type Reply = { name: string; card: string }
+type App = { replies: Reply[] }
+type Snap = { count: number }
+
+// The host calls the real card renderer; it holds no expectations of its own.
+const cardHost = host<App, Action, Reply, Snap>({
+  open: () => ({ replies: [] }),
+  act(app, action) {
+    const reply = { name: action.Render.name, card: renderCard(action.Render.report) }
+    app.replies.push(reply)
+    return reply
+  },
+  observe: (app) => ({ count: app.replies.length }),
+})
+
+const tearFile = (overrides: Partial<TearResult> = {}): TearResult => ({
+  file: "tests/a.tear.ts",
+  status: "pass",
+  tests: [{ id: "a", runs: 50, passed: 50, failed: 0, steps: 300 }],
+  failures: [],
+  ms: 900,
+  ...overrides,
+})
+
+const strobeFile = (overrides: Partial<StrobeResult> = {}): StrobeResult => ({
+  file: "perf/a.bench.ts",
+  mode: "compare",
+  status: "same",
+  warned: false,
+  primaries: [],
+  warnings: [],
+  report: "",
+  ms: 15000,
+  ...overrides,
+})
+
+const makeReport = (overrides: Partial<ProofReport> & Pick<ProofReport, "verdict" | "summary">): ProofReport => ({
+  schema: 1,
+  generatedAt: "2026-12-18T00:00:00.000Z",
+  repo: {
+    root: "/work/repo",
+    name: "repo",
+    branch: "main",
+    commit: "abc1234567",
+    dirty: false,
+    base: "origin/main",
+  },
+  tear: { status: "pass", files: [tearFile()], skipped: false },
+  strobe: { status: "none", configured: false, files: [], skipped: false },
+  ...overrides,
+})
+
+const scenarios: { name: string; report: ProofReport }[] = [
+  {
+    name: "no-checks",
+    report: makeReport({
+      verdict: "unproven",
+      summary: "Nothing was checked: this project has no tear tests and this project has no strobe bench.",
+      tear: { status: "none", files: [], skipped: false },
+      strobe: { status: "none", configured: false, files: [], skipped: false },
+    }),
+  },
+  {
+    name: "skipped-configured",
+    report: makeReport({
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: the model tests were skipped on request and the performance comparison was skipped on request.",
+      tear: { status: "none", files: [], skipped: true },
+      strobe: { status: "none", configured: true, files: [], skipped: true },
+    }),
+  },
+  {
+    name: "skipped-not-configured",
+    report: makeReport({
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: the model tests were skipped on request and the performance comparison was skipped on request.",
+      tear: { status: "none", files: [], skipped: true },
+      strobe: { status: "none", configured: false, files: [], skipped: true },
+    }),
+  },
+  {
+    name: "tear-failure",
+    report: makeReport({
+      verdict: "failed",
+      summary: "At least one check failed. See the failing check below.",
+      tear: {
+        status: "fail",
+        skipped: false,
+        files: [
+          tearFile({
+            status: "fail",
+            tests: [{ id: "a", runs: 50, passed: 48, failed: 2, steps: 123 }],
+            failures: [
+              {
+                message: "expect: value equals 1",
+                replay: "tear test tests/a.tear.ts --test a --replay tpbt1_token",
+                steps: ['1. {"n":1} -> {"n":2}', '2. {"n":2} -> {"n":3}'],
+                unshrunkSteps: 9,
+              },
+              {
+                message: "expect: other",
+                replay: "tear test tests/a.tear.ts --test a --replay tpbt1_other",
+                steps: ["1. {} -> {}", "2. {} -> {}"],
+                unshrunkSteps: 2,
+              },
+            ],
+            detail: "extra detail line",
+            ms: 1200,
+          }),
+        ],
+      },
+    }),
+  },
+  {
+    name: "strobe-unclear",
+    report: makeReport({
+      verdict: "inconclusive",
+      summary: "Nothing failed, but a check could not reach a decision.",
+      strobe: {
+        status: "error",
+        configured: true,
+        skipped: false,
+        files: [
+          strobeFile({
+            status: "unclear",
+            report: "★ cpu.work            3,896 µs  3,880 µs    +0.2%  −4% … +6%  unclear (underpowered)",
+            ms: 12345,
+          }),
+        ],
+      },
+    }),
+  },
+  {
+    name: "strobe-worse-experiment",
+    report: makeReport({
+      verdict: "failed",
+      summary: "At least one check failed. See the failing check below.",
+      strobe: {
+        status: "fail",
+        configured: true,
+        skipped: false,
+        files: [
+          strobeFile({
+            status: "worse",
+            warned: true,
+            experiment: "exp_abc123",
+            report: "report body line",
+            detail: "stderr detail line",
+            ms: 28000,
+          }),
+        ],
+      },
+    }),
+  },
+  {
+    name: "dirty-no-base-empty-bench",
+    report: makeReport({
+      verdict: "partial",
+      summary: "Some checks passed; the others were not assessed.",
+      repo: {
+        root: "/work/repo",
+        name: "repo",
+        branch: "feature",
+        commit: "def9876543",
+        dirty: true,
+        base: null,
+      },
+      tear: { status: "pass", skipped: false, files: [tearFile({ tests: [] })] },
+      strobe: { status: "none", configured: true, files: [], skipped: false },
+    }),
+  },
+  {
+    name: "strobe-aa-mode",
+    report: makeReport({
+      verdict: "passed",
+      summary: "The model tests passed and performance is not worse than the base.",
+      strobe: {
+        status: "pass",
+        configured: true,
+        skipped: false,
+        files: [strobeFile({ mode: "aa", status: "same", ms: 8700 })],
+      },
+    }),
+  },
+]
+
+const has = (card: string, needle: string, label: string) => expect(card.includes(needle), label).toEqual(true)
+const lacks = (card: string, needle: string, label: string) => expect(card.includes(needle), label).toEqual(false)
+
+export default test<Action, { rendered: number }, { card: typeof cardHost }>({
+  id: "proofkit-card",
+  description: "Proof cards state the verdict, context, results, skipped/missing checks, failures, and not-covered note",
+  maxSteps: 12,
+  hosts: { card: cardHost },
+  state: () => ({ rendered: 0 }),
+  choices: () => scenarios.map((scenario) => choice<Action>({ Render: scenario })),
+  act(w, action) {
+    w.state.rendered += 1
+    w.hosts.card.send(action)
+  },
+  check(w) {
+    w.apps.card.replies.forEach(({ name, card }) => {
+      has(card, "# Proof card\n", `${name}: title`)
+      has(card, "## Context\n", `${name}: context section`)
+      has(card, "- Generated 2026-12-18T00:00:00.000Z", `${name}: timestamp`)
+      has(
+        card,
+        "## Not covered\n\nThis card covers only the checks above. Unit tests, type-checking and lint are not run here.",
+        `${name}: not covered note`,
+      )
+      if (name === "no-checks") {
+        has(
+          card,
+          "**UNPROVEN.** Nothing was checked: this project has no tear tests and this project has no strobe bench.",
+          `${name}: verdict line`,
+        )
+        has(card, "| Model tests | tear | not assessed |", `${name}: tear row`)
+        has(card, "| Performance | strobe | not assessed |", `${name}: strobe row`)
+        has(
+          card,
+          "- Repository `repo`, branch `main`, commit `abc1234567`\n",
+          `${name}: clean repo context`,
+        )
+        has(card, "- Base for the performance comparison: `origin/main`", `${name}: base context`)
+        has(card, "Not assessed: no `*.tear.ts` test was found.", `${name}: no tear files`)
+        has(
+          card,
+          "Not assessed: This project has no `strobe.json`. To add a bench: `bunx @hona/strobe init --target lib`.",
+          `${name}: no strobe config`,
+        )
+      }
+      if (name === "skipped-configured") {
+        has(card, "Not assessed: the model tests were skipped on request.", `${name}: tear skipped`)
+        has(card, "Not assessed: the performance comparison was skipped on request.", `${name}: strobe skipped`)
+        lacks(card, "This project has no `strobe.json`", `${name}: configured strobe is not called missing`)
+        lacks(card, "this project has no tear tests", `${name}: skipped tear is not called missing`)
+      }
+      if (name === "skipped-not-configured") {
+        has(card, "Not assessed: the performance comparison was skipped on request.", `${name}: strobe skipped`)
+        has(
+          card,
+          "This project has no `strobe.json`. To add a bench: `bunx @hona/strobe init --target lib`.",
+          `${name}: missing config still noted`,
+        )
+      }
+      if (name === "tear-failure") {
+        has(card, "**FAILED.** At least one check failed. See the failing check below.", `${name}: verdict line`)
+        has(card, "| Model tests | tear | 1 file, 48/50 runs passed |", `${name}: tear summary row`)
+        has(card, "- `tests/a.tear.ts`: **fail** 48/50 runs, 123 steps in all", `${name}: failing file line`)
+        has(card, "  - expect: value equals 1 (shrunk from 9 steps)", `${name}: shrunk failure`)
+        has(card, '  1. {"n":1} -> {"n":2}', `${name}: failure step`)
+        has(card, "  Replay: `tear test tests/a.tear.ts --test a --replay tpbt1_token`", `${name}: replay command`)
+        has(card, "  - expect: other\n", `${name}: second failure message`)
+        lacks(card, "shrunk from 2 steps", `${name}: unshrunk failure has no shrunk note`)
+        has(card, "  extra detail line", `${name}: detail`)
+      }
+      if (name === "strobe-unclear") {
+        has(card, "**INCONCLUSIVE.** Nothing failed, but a check could not reach a decision.", `${name}: verdict line`)
+        has(card, "| Performance | strobe | perf/a.bench.ts: unclear |", `${name}: strobe summary row`)
+        has(
+          card,
+          "- `perf/a.bench.ts`: **unclear**, working tree against `origin/main`, 12.3 s",
+          `${name}: unclear file line`,
+        )
+        has(card, "★ cpu.work", `${name}: strobe report`)
+        has(
+          card,
+          "No decision was reached. Strobe will not guess: give each bench run at least 100 ms of work, or re-run on a quieter machine.",
+          `${name}: unclear note`,
+        )
+      }
+      if (name === "strobe-worse-experiment") {
+        has(card, "| Performance | strobe | perf/a.bench.ts: worse (warned) |", `${name}: strobe summary row`)
+        has(
+          card,
+          "- `perf/a.bench.ts`: **worse** (warned), working tree against `origin/main`, 28.0 s; experiment `exp_abc123` (open with `strobe report experiment exp_abc123 --open`)",
+          `${name}: worse file line`,
+        )
+        has(card, "report body line", `${name}: strobe report body`)
+        has(card, "  stderr detail line", `${name}: strobe detail`)
+      }
+      if (name === "dirty-no-base-empty-bench") {
+        has(
+          card,
+          "- Repository `repo`, branch `feature`, commit `def9876543`, with uncommitted changes",
+          `${name}: dirty context`,
+        )
+        has(card, "- Base for the performance comparison: none found", `${name}: no base context`)
+        has(card, "- `tests/a.tear.ts`: **passed** no result (900 ms)", `${name}: empty tear tests fallback`)
+        has(
+          card,
+          "Not assessed: `strobe.json` exists but no `*.bench.ts` file was found.",
+          `${name}: configured without benches`,
+        )
+      }
+      if (name === "strobe-aa-mode") {
+        has(card, "| Performance | strobe | perf/a.bench.ts: same |", `${name}: strobe summary row`)
+        has(
+          card,
+          "- `perf/a.bench.ts`: **same**, the working tree against itself (A/A), 8.7 s",
+          `${name}: aa file line`,
+        )
+        lacks(card, "experiment `", `${name}: no experiment note without an id`)
+      }
+    })
+  },
+})

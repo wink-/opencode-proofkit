@@ -119,7 +119,7 @@ export async function proof(options: ProofOptions): Promise<ProofReport> {
   }
 }
 
-function deriveStrobeStatus(configured: boolean, results: StrobeResult[]): StrobeStatus {
+export function deriveStrobeStatus(configured: boolean, results: StrobeResult[]): StrobeStatus {
   if (!configured || results.length === 0) return "none"
   if (results.some((r) => r.status === "worse")) return "fail"
   if (results.some((r) => r.status !== "better" && r.status !== "same")) return "error"
@@ -128,7 +128,7 @@ function deriveStrobeStatus(configured: boolean, results: StrobeResult[]): Strob
 
 // Only a clean "pass" on the model tests plus a perf check that is not worse counts as passed.
 // Anything not assessed keeps the verdict short of "passed".
-function deriveVerdict(tear: TearStatus, strobe: StrobeStatus): Verdict {
+export function deriveVerdict(tear: TearStatus, strobe: StrobeStatus): Verdict {
   if (tear === "fail" || strobe === "fail") return "failed"
   if (tear === "none" && strobe === "none") return "unproven"
   if (tear === "error" || strobe === "error") return "inconclusive"

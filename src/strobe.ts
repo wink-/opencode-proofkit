@@ -19,11 +19,12 @@ const tail = (text: string, lines: number) => text.trimEnd().split("\n").slice(-
 const WORST: StrobeStatus[] = ["error", "refused", "worse", "unclear", "same", "better"]
 
 // The verdict cell is the last column of a metrics row, e.g. "more (warned)", "better in 8 of 8 pairs".
-function classify(row: string): StrobeStatus | null {
+export function classify(row: string): StrobeStatus | null {
   const cell = row.split(/\s{2,}/).pop() ?? ""
   if (/refused/i.test(cell)) return "refused"
   if (/unclear|underpowered|undecided/i.test(cell)) return "unclear"
-  if (/\b(more|slower)\b/i.test(cell)) return "worse"
+  if (/\bno worse\b/i.test(cell)) return "same"
+  if (/\b(more|slower|worse)\b/i.test(cell)) return "worse"
   if (/\b(less|faster|better)\b/i.test(cell)) return "better"
   if (/\bsame\b/i.test(cell)) return "same"
   return null
