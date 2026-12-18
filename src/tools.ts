@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import type { Tool } from "@opencode/schema/tool"
-import { proof, renderCard, writeProof } from "./proof"
+import { defaultBase, proof, renderCard, writeProof } from "./proof"
 import { runStrobeBench } from "./strobe"
 import { runTear } from "./tear"
 
@@ -77,7 +77,8 @@ export function makeTools(host: ToolHost) {
     async execute(input, context) {
       await context.progress?.({ status: `strobe ${input.file}` })
       const directory = await directoryOf(context)
-      const result = await runStrobeBench({ directory, file: resolve(directory, input.file), base: input.base })
+      const base = input.base === undefined ? defaultBase(directory) : input.base
+      const result = await runStrobeBench({ directory, file: resolve(directory, input.file), base })
       return {
         content: [`strobe ${result.file}: ${result.status}${result.warned ? " (warned)" : ""}`, result.report || fence(result.detail ?? "")].join(
           "\n\n",

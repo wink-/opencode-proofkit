@@ -31,6 +31,7 @@ export default Plugin.define({
               "- FAILED: fix the failing check, or hand the fix to an agent that can edit files, then run /proof again.",
               "- INCONCLUSIVE: do not change code to make a check decide. Report the card as it is.",
               "- PASSED or PARTIAL: nothing failed. Report the card's verdict; add no tests or benches unless asked.",
+              "- UNPROVEN: nothing was checked. Report that; add no tests or benches unless asked.",
             ].join("\n"),
           })
         },

@@ -26,14 +26,15 @@ MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK change
 | `FAILED` | A model test failed, or performance is worse | Fix the failing check, then run `/proof` again |
 | `PARTIAL` | Something passed; the rest was not assessed | Report it; add nothing unless asked |
 | `INCONCLUSIVE` | Nothing failed, but a check could not reach a decision | Do not change code to force a decision |
-| `UNPROVEN` | Nothing was checked: no tear tests and no strobe bench | |
+| `UNPROVEN` | Nothing was checked: no tear tests and no strobe bench | Report it; add nothing unless asked |
 
 ## What a repository needs
 
 - **Model tests:** `*.tear.ts` files anywhere in the tree. Dot-directories and `node_modules` are not scanned.
 - **Performance:** a `strobe.json` and `*.bench.ts` files (`bunx @hona/strobe init --target lib` writes a first
   one). Use `script()` targets and give each run at least 100 ms of work.
-- The base for the comparison is detected from `origin/HEAD`, else `origin/main` or `main`; override with `--base`.
+- The base for the comparison is detected from `origin/HEAD`, else `origin/main`, `main`, `origin/master` or `master`;
+  override with `--base` or force an A/A comparison with `--no-base`.
 
 ## An embedded host has no credentials
 
@@ -64,7 +65,7 @@ Without a model:
 | `vercel/ms`, correct but slower | `FAILED`: tear 50/50, strobe `cpu.work` +85% (CI +70% … +97%) in 28 s |
 | `camelcase` + proofs, clean / planted bug (`_` dropped from the separators) | 50/50 passed / `FAILED` on `"foo _ bar"` → `"foo_Bar"` |
 | `escape-string-regexp` + proofs, clean / planted bug (`.` no longer escaped) | 50/50 passed / `FAILED` on `escaped "a.b" rejects "axb"`, shrunk from 15 steps to 1 |
-| This project, whole tree, after `bun run fixtures` | 5 model tests found in subfolders, 250/250 runs |
+| This project, whole tree, after `bun run fixtures` | 5 model tests found in subfolders, 250/250 runs (before `tests/` was added; see the Linux run below) |
 | `ms` with `--skip-strobe`, with both checks skipped | `PARTIAL` / `UNPROVEN`, and the card says the checks were skipped on request |
 
 With a real model (`opencode-go/deepseek-v4.1-flash`, on an OpenCode Go subscription), all on the final code:
@@ -83,14 +84,41 @@ commit it was verified against, copies its proofs in, and builds the sample pack
 `bun run proof --dir spikes/repos/ms` runs any of it again. The sources are in a dot-directory because a copy of
 a test whose library is not there yet would fail the whole-tree proof of a fresh checkout.
 
+## Verified on Linux (arm64), Dec 18 2026
+
+Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, no credentials or model configured. A fresh
+checkout with `bun install` (338 packages):
+
+| Command | Result |
+|---|---|
+| `bun run check` | passed |
+| `bun run test` | 6 tests, 50/50 runs each (300/300), about 6.6 s |
+| `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
+| `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
+| `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 11 model tests, 550/550 runs (5 fixture tests + 6 in `tests/`) |
+| `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
+| `bun run models` / `bun run agents-check` | 10 free models on `opencode` / 7 agents |
+
+The strobe comparisons on the 2-core VM took 10–29 s and returned `same (±2%) (warned)` in some runs and
+`unclear (warned)` in another, with warnings for running in a VM, `VariantPlacement` and `OverheadBudget`. The VM
+can reach a verdict on the small sample, but it is not reliably quiet.
+
+Not run here: `bun run embed`, `bun run host-check`, `bun run events-check` and `PROOFKIT_IMPORT=...` need a model and
+OpenCode CLI credentials, which this lab does not hold. The Windows-machine observations (the npm Bun shim and the
+`strobe run` refusal) were not re-tested. On Linux strobe kept its base checkout under
+`~/.local/share/strobe/builds/`, not `%LOCALAPPDATA%`.
+
 ## Known limits
 
-- **A clean change comes out `INCONCLUSIVE` on this desktop.** Strobe decides a large difference in 15–30 s but
-  returns "unclear" or "underpowered" when there is no difference, because other processes run on the measured
-  CPUs. A quiet machine or CI runner should let it decide "same"; that is not tested.
-- **strobe's launched-command mode (`strobe run`) refuses every command on this machine** with
+- **A clean change comes out `INCONCLUSIVE` on the Windows desktop.** Strobe decides a large difference in 15–30 s
+  but returns "unclear" or "underpowered" when there is no difference, because other processes run on the measured
+  CPUs. On the Linux arm64 VM above it returned `same` once and `unclear` on a repeat, always with warnings (VM,
+  placement, overhead) and only for the small `strobe-init` sample; a quiet-machine pass with no warnings is still
+  untested.
+- **Strobe's launched-command mode (`strobe run`) refused every command on the Windows desktop** with
   `RunIncomplete: exited while a process it started was still running`, for both `node` and `bun`. Its bench
-  mode with `script()` targets works, so `/proof` only uses bench files. Cause not identified.
+  mode with `script()` targets works, so `/proof` only uses bench files. Cause not identified; not re-tested on Linux.
 - **A run can end before its work does.** An agent may delegate to subagents and finish its own turn while they
   are still running, so anything that waits on a loop must wait for every session, not just the first one
   (`quiet()` in `src/host.ts`).
@@ -105,11 +133,14 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
   message type but is not what the event stream emits at the end of a run.
 - **The user's global config leaks into an embedded host:** their MCP servers, skills and agents. Here the
   `opencode_console` MCP server fails to authenticate in the host (401, `needs_auth`). Harmless, but noisy.
-- **proofkit's own logic has no tear tests yet.** The whole-tree card covers the five tests under `spikes/`,
-  all of which test other libraries.
+- **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
+  folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
+  recorded/synthetic output, CLI argument parsing and card rendering (`bun run test`). It does not cover live
+  `runTear`/`runStrobeBench` subprocess execution, git base detection, file discovery, the agent tools or the
+  embedded host helpers. `tools-check` only smoke-tests the three tools against the sample fixture.
 - **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
-  `%LOCALAPPDATA%\strobe\builds\` and registers it as a git worktree of the repository; experiments are kept
-  under `%LOCALAPPDATA%\strobe\experiments\`.
+  `%LOCALAPPDATA%\strobe\builds\` on Windows (on Linux, `~/.local/share/strobe/builds/`) and registers it as a git
+  worktree of the repository; experiments are kept under the same directory's `experiments/`.
 - **Bun installed through npm is a shell shim.** tear and strobe look for a real `bun` executable;
   `src/runner.ts` puts the current runtime's folder first on the child PATH, which fixes it for the plugin. To
   run `bunx strobe` or `bunx tear` by hand, put `...\npm\node_modules\bun\bin` on PATH first. Bun 1.3.6 is too
@@ -126,7 +157,9 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
 | `src/tear.ts`, `src/strobe.ts` | Run one tear target / one strobe bench and read the result |
 | `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
 | `src/tools.ts` | The three agent tools |
-| `src/cli.ts` | Command-line entry (`bun run proof`) |
+| `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
+| `tests/*.tear.ts` | Model tests for proofkit's own decision, parsing, classification, CLI and card logic |
+| `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
 | `.opencode/plugins/proofkit/` | The plugin: tools plus the `/proof` command (`server.ts`, with a `package.json` naming its parts) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |
 | `src/embed.ts` | Embed opencode in-process and run one headless prompt |
@@ -134,7 +167,7 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
 | `src/auth-check.ts`, `src/agents-check.ts`, `src/models.ts`, `src/events-check.ts`, `src/tools-check.ts` | Diagnostics; none sends a prompt except `events-check` |
 | `src/fixtures.ts` | Builds `spikes/repos/`: the three clones with their proofs, and the sample package with a history |
 | `spikes/.proofs/` | Sources of the fixtures: proofs for three libraries, and a sample package with a model test and a bench |
-| `spikes/tear/shop/`, `spikes/strobe/` | tear's scaffold as generated, and two scripts for the `strobe run` problem below |
+| `spikes/tear/shop/`, `spikes/strobe/` | tear's scaffold as generated, and two scripts for the `strobe run` problem in Known limits |
 
 ## Checks
 
@@ -142,15 +175,17 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
 bun install            # the tools and the opencode SDK
 bun run fixtures       # build spikes/repos: three libraries at the commits their proofs were verified against, and the sample package
 bun run check          # typecheck against the real plugin types
+bun run test           # proofkit's own tear tests (no fixtures, credentials or model needed)
 bun run tools-check    # the three tools against a repository, through a fake host (no model)
 bun run auth-check     # integrations, an imported credential, and the models it unlocks (no model turn)
 bun run agents-check   # the agents the host offers and what each may do (no model turn)
 bun run embed          # one headless prompt on a real model
+bun run events-check   # the event stream of one headless prompt (needs a model)
 bun run host-check     # /proof plus the agent's response on a real model
 ```
 
-The last two need credentials and a model. `PROOFKIT_MODEL` is optional (the configured default is used) but
-makes the wait for the model exact:
+`embed`, `events-check` and `host-check` need credentials and a model. `PROOFKIT_MODEL` is optional (the configured
+default is used) but makes the wait for the model exact:
 
 ```sh
 PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=opencode-go/deepseek-v4.1-flash bun run host-check spikes/repos/camelcase
@@ -158,3 +193,6 @@ PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=opencode-go/deepseek-v4.1-flash bun run 
 
 Run logs are not kept in the repository. Most of the runs in the tables above left one in `spikes/*.log` on the
 machine they ran on; the `ms` slowdown run and the `interpreter` run left none.
+
+CI (`.github/workflows/ci.yml`) runs `bun run check` and `bun run test` on Ubuntu with Bun 1.4.5; it does not fetch
+the fixtures or run a model.
