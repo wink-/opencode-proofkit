@@ -1,0 +1,9 @@
+node_modules/
+
+# Built by `bun run fixtures` from the sources in spikes/.proofs: three cloned libraries and a sample package.
+spikes/repos/
+
+# Proof cards and run logs are output, not source.
+PROOF.md
+proof.json
+spikes/*.log

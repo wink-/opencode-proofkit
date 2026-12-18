@@ -1,0 +1,160 @@
+# proofkit (working title)
+
+A "proof-of-work" layer for changes made by coding agents. It is an [opencode](https://github.com/anomalyco/opencode)
+plugin whose `/proof` command runs every tear model test and every strobe bench in a repository, writes a
+**proof card** (`PROOF.md` for people, `proof.json` for tools), and tells the agent the verdict so it can fix
+what failed. The card says what was checked, what was not, and never claims more than that.
+
+Built on Anomaly's opencode v2 SDK and plugin API, [tear](https://github.com/anomalyco/tear) (deterministic
+model tests) and [strobe](https://github.com/anomalyco/strobe) (statistical performance verdicts). All
+MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors.
+
+## Use
+
+- **In opencode:** with this project open (the plugin is auto-discovered from `.opencode/plugins/`), type `/proof`.
+  The agent can also call the tools directly: `proofkit_proof`, `proofkit_tear`, `proofkit_strobe`.
+- **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]`.
+  Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or unproven.
+- **The agent that runs the fix loop must be allowed to edit.** The session's agent decides who fixes a
+  failure; an agent whose permissions deny `edit` can only delegate.
+
+## Verdicts
+
+| Verdict | Meaning | What `/proof` tells the agent |
+|---|---|---|
+| `PASSED` | Model tests passed and performance is not worse than the base | Report it; add nothing |
+| `FAILED` | A model test failed, or performance is worse | Fix the failing check, then run `/proof` again |
+| `PARTIAL` | Something passed; the rest was not assessed | Report it; add nothing unless asked |
+| `INCONCLUSIVE` | Nothing failed, but a check could not reach a decision | Do not change code to force a decision |
+| `UNPROVEN` | Nothing was checked: no tear tests and no strobe bench | |
+
+## What a repository needs
+
+- **Model tests:** `*.tear.ts` files anywhere in the tree. Dot-directories and `node_modules` are not scanned.
+- **Performance:** a `strobe.json` and `*.bench.ts` files (`bunx @hona/strobe init --target lib` writes a first
+  one). Use `script()` targets and give each run at least 100 ms of work.
+- The base for the comparison is detected from `origin/HEAD`, else `origin/main` or `main`; override with `--base`.
+
+## An embedded host has no credentials
+
+`OpenCode.create()` starts with an empty credential store and does not read what `opencode auth login` stored.
+Left alone, it only offers the `opencode` provider's anonymous free models, and they stop at the free limit.
+`src/credentials.ts` hands the host the CLI's stored credentials: it runs `opencode auth export` and creates each
+requested entry with `credential.create`. Secrets pass from the CLI's output into the host's memory; they are
+never logged or written to disk.
+
+Import the **account sign-in** (`PROOFKIT_IMPORT=opencode`). That alone unlocks `opencode-go` and the Console
+providers, exactly as the CLI sees them: 56 models across six providers. The separate "OpenCode Go" API-key
+entry is expired (the gateway says so) and the CLI does not depend on it.
+
+The import is not effective the moment it returns. One to three seconds later the catalog changes, and the
+host's default model changes with it: until then it is a free `opencode` model (here `opencode/big-pickle`),
+afterwards the configured one. A session started in between runs on the free model without a word. So
+`src/host.ts` waits, and naming the model (`PROOFKIT_MODEL=provider/model`) makes that wait exact.
+
+## Verified on Windows 11, Dec 18 2026
+
+Without a model:
+
+| Scenario | Result |
+|---|---|
+| `vercel/ms`, untouched clone | `UNPROVEN`, exit 2 |
+| `vercel/ms` + proofs, source unchanged | `INCONCLUSIVE`: tear 50/50; strobe `cpu.work` +1% (CI −4% … +6%), "underpowered" on this busy desktop after 12 pairs in 26 s |
+| `vercel/ms`, one wrong factor in the parser (a minute of 61 s) | `FAILED`, with a 3-step trace and a replay command |
+| `vercel/ms`, correct but slower | `FAILED`: tear 50/50, strobe `cpu.work` +85% (CI +70% … +97%) in 28 s |
+| `camelcase` + proofs, clean / planted bug (`_` dropped from the separators) | 50/50 passed / `FAILED` on `"foo _ bar"` → `"foo_Bar"` |
+| `escape-string-regexp` + proofs, clean / planted bug (`.` no longer escaped) | 50/50 passed / `FAILED` on `escaped "a.b" rejects "axb"`, shrunk from 15 steps to 1 |
+| This project, whole tree, after `bun run fixtures` | 5 model tests found in subfolders, 250/250 runs |
+| `ms` with `--skip-strobe`, with both checks skipped | `PARTIAL` / `UNPROVEN`, and the card says the checks were skipped on request |
+
+With a real model (`opencode-go/deepseek-v4.1-flash`, on an OpenCode Go subscription), all on the final code:
+
+| Scenario | Result |
+|---|---|
+| One headless prompt, model named | Reply "OK", `session.execution.succeeded`, 6.6 s end to end |
+| One headless prompt, no model named | Lands on the configured Go model, not the free fallback: reply "OK", 7.5 s |
+| `/proof` on a clean repo, then the agent | Card `PARTIAL`; the agent read it, reported "Nothing failed", changed nothing: 13.5 s, 2 steps |
+| `/proof` on the planted bug, `build` agent | Card `FAILED`; the agent restored `_` in `SEPARATOR`, re-ran `/proof`, reported `PARTIAL`; source byte-identical to the original: 25.4 s, 6 steps |
+| Same, with the default `interpreter` agent | The agent cannot edit (`deny edit:*`) and delegated to an `orchestrator` subagent; nothing was fixed within the run |
+
+The fixtures live in `spikes/repos/`, which the repository does not keep: three libraries, each with its proofs,
+and a sample package. Their sources are in `spikes/.proofs/`. `bun run fixtures` fetches each library at the
+commit it was verified against, copies its proofs in, and builds the sample package with a history. After that,
+`bun run proof --dir spikes/repos/ms` runs any of it again. The sources are in a dot-directory because a copy of
+a test whose library is not there yet would fail the whole-tree proof of a fresh checkout.
+
+## Known limits
+
+- **A clean change comes out `INCONCLUSIVE` on this desktop.** Strobe decides a large difference in 15–30 s but
+  returns "unclear" or "underpowered" when there is no difference, because other processes run on the measured
+  CPUs. A quiet machine or CI runner should let it decide "same"; that is not tested.
+- **strobe's launched-command mode (`strobe run`) refuses every command on this machine** with
+  `RunIncomplete: exited while a process it started was still running`, for both `node` and `bun`. Its bench
+  mode with `script()` targets works, so `/proof` only uses bench files. Cause not identified.
+- **A run can end before its work does.** An agent may delegate to subagents and finish its own turn while they
+  are still running, so anything that waits on a loop must wait for every session, not just the first one
+  (`quiet()` in `src/host.ts`).
+- **A failed prompt is not reported to the SDK caller** (unknown model, no quota): `prompt()` resolves, nothing is
+  queued, no event fires. Wait for the model before prompting and watch the log output.
+- **An embedded host loads nothing at start.** Each list (agents, integrations, the model catalog) is filled on
+  its first request: empty for a moment, then the built-ins, then what the user configured. One read means
+  nothing; poll until the list holds still (`settled()` in `src/host.ts`).
+- **The host's default model is whatever its catalog offers right then.** See "An embedded host has no
+  credentials" above for how an imported credential changes it a few seconds later.
+- **Completion is `session.execution.succeeded` / `.failed` / `.interrupted`.** `session.idle` exists as a
+  message type but is not what the event stream emits at the end of a run.
+- **The user's global config leaks into an embedded host:** their MCP servers, skills and agents. Here the
+  `opencode_console` MCP server fails to authenticate in the host (401, `needs_auth`). Harmless, but noisy.
+- **proofkit's own logic has no tear tests yet.** The whole-tree card covers the five tests under `spikes/`,
+  all of which test other libraries.
+- **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
+  `%LOCALAPPDATA%\strobe\builds\` and registers it as a git worktree of the repository; experiments are kept
+  under `%LOCALAPPDATA%\strobe\experiments\`.
+- **Bun installed through npm is a shell shim.** tear and strobe look for a real `bun` executable;
+  `src/runner.ts` puts the current runtime's folder first on the child PATH, which fixes it for the plugin. To
+  run `bunx strobe` or `bunx tear` by hand, put `...\npm\node_modules\bun\bin` on PATH first. Bun 1.3.6 is too
+  old (strobe's launcher segfaults, the plugin loader breaks); 1.4.5 works.
+- **Writing tear tests:** `expect(...).toEqual(...)` exists; `.toBe` does not. tear compares `-0` and `0` as
+  different values. Four first-draft properties here failed on correct code because they were assumptions, not
+  the library's contract.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/runner.ts` | Child processes, tool binaries, git |
+| `src/tear.ts`, `src/strobe.ts` | Run one tear target / one strobe bench and read the result |
+| `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
+| `src/tools.ts` | The three agent tools |
+| `src/cli.ts` | Command-line entry (`bun run proof`) |
+| `.opencode/plugins/proofkit/` | The plugin: tools plus the `/proof` command (`server.ts`, with a `package.json` naming its parts) |
+| `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |
+| `src/embed.ts` | Embed opencode in-process and run one headless prompt |
+| `src/host-check.ts` | The whole loop on a real model: `/proof`, then the agent |
+| `src/auth-check.ts`, `src/agents-check.ts`, `src/models.ts`, `src/events-check.ts`, `src/tools-check.ts` | Diagnostics; none sends a prompt except `events-check` |
+| `src/fixtures.ts` | Builds `spikes/repos/`: the three clones with their proofs, and the sample package with a history |
+| `spikes/.proofs/` | Sources of the fixtures: proofs for three libraries, and a sample package with a model test and a bench |
+| `spikes/tear/shop/`, `spikes/strobe/` | tear's scaffold as generated, and two scripts for the `strobe run` problem below |
+
+## Checks
+
+```sh
+bun install            # the tools and the opencode SDK
+bun run fixtures       # build spikes/repos: three libraries at the commits their proofs were verified against, and the sample package
+bun run check          # typecheck against the real plugin types
+bun run tools-check    # the three tools against a repository, through a fake host (no model)
+bun run auth-check     # integrations, an imported credential, and the models it unlocks (no model turn)
+bun run agents-check   # the agents the host offers and what each may do (no model turn)
+bun run embed          # one headless prompt on a real model
+bun run host-check     # /proof plus the agent's response on a real model
+```
+
+The last two need credentials and a model. `PROOFKIT_MODEL` is optional (the configured default is used) but
+makes the wait for the model exact:
+
+```sh
+PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=opencode-go/deepseek-v4.1-flash bun run host-check spikes/repos/camelcase
+```
+
+Run logs are not kept in the repository. Most of the runs in the tables above left one in `spikes/*.log` on the
+machine they ran on; the `ms` slowdown run and the `interpreter` run left none.

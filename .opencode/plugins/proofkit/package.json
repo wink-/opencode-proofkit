@@ -1,0 +1,7 @@
+{
+  "name": "proofkit",
+  "private": true,
+  "exports": {
+    "./server": "./server.ts"
+  }
+}

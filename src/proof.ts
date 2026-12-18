@@ -1,0 +1,223 @@
+import { existsSync, readdirSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { git } from "./runner"
+import { runStrobeBench, type StrobeResult } from "./strobe"
+import { runTear, type TearResult } from "./tear"
+
+export type Verdict = "passed" | "failed" | "partial" | "inconclusive" | "unproven"
+export type TearStatus = "pass" | "fail" | "error" | "none"
+export type StrobeStatus = "pass" | "warn" | "fail" | "error" | "none"
+
+export type ProofReport = {
+  schema: 1
+  generatedAt: string
+  repo: { root: string; name: string; branch: string; commit: string; dirty: boolean; base: string | null }
+  // `skipped` is set when the caller asked to leave a check out, so the card can say that instead of
+  // guessing from the project's files why nothing ran.
+  tear: { status: TearStatus; files: TearResult[]; skipped: boolean }
+  strobe: { status: StrobeStatus; configured: boolean; files: StrobeResult[]; skipped: boolean }
+  verdict: Verdict
+  summary: string
+}
+
+export type ProofOptions = {
+  directory: string
+  // Undefined: detect the default branch. Null: compare strobe's variant against itself (A/A).
+  base?: string | null
+  runs?: number
+  skipTear?: boolean
+  skipStrobe?: boolean
+}
+
+const SKIP_DIRS = new Set(["node_modules", ".git"])
+const isTearTarget = (path: string) => /\.(tear|system)\.tsx?$/.test(path)
+const isBench = (path: string) => /\.bench\.tsx?$/.test(path)
+
+function* walk(root: string): Generator<string> {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) yield* walk(join(root, entry.name))
+    } else if (entry.isFile()) {
+      yield join(root, entry.name)
+    }
+  }
+}
+
+// The branch a change will be merged into: origin's default branch when git knows it, else a common name.
+export function defaultBase(root: string): string | null {
+  const origin = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+  const candidates = origin ? [origin, origin.replace(/^origin\//, "")] : ["origin/main", "main", "origin/master", "master"]
+  for (const candidate of candidates) {
+    if (git(root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`)) return candidate
+  }
+  return null
+}
+
+const SUMMARIES: Record<Exclude<Verdict, "unproven">, string> = {
+  passed: "The model tests passed and performance is not worse than the base.",
+  failed: "At least one check failed. See the failing check below.",
+  partial: "Some checks passed; the others were not assessed.",
+  inconclusive: "Nothing failed, but a check could not reach a decision.",
+}
+
+// Why a check is missing from a card: because it was left out, or because the project has none.
+const MISSING = {
+  tear: (skipped: boolean) => (skipped ? "the model tests were skipped on request" : "this project has no tear tests"),
+  strobe: (skipped: boolean) => (skipped ? "the performance comparison was skipped on request" : "this project has no strobe bench"),
+}
+
+export function summarize(verdict: Verdict, report: Pick<ProofReport, "tear" | "strobe">): string {
+  if (verdict !== "unproven") return SUMMARIES[verdict]
+  return `Nothing was checked: ${MISSING.tear(report.tear.skipped)} and ${MISSING.strobe(report.strobe.skipped)}.`
+}
+
+export async function proof(options: ProofOptions): Promise<ProofReport> {
+  const { directory, runs } = options
+  const root = git(directory, "rev-parse", "--show-toplevel") ?? directory
+  const files = [...walk(root)].sort()
+  const base = options.base === undefined ? defaultBase(root) : options.base
+
+  const tearFiles = options.skipTear ? [] : files.filter(isTearTarget)
+  const tearResults: TearResult[] = []
+  for (const file of tearFiles) tearResults.push(await runTear({ directory: root, file, runs }))
+  const tearStatus: TearStatus =
+    tearResults.length === 0
+      ? "none"
+      : tearResults.some((r) => r.status === "fail")
+        ? "fail"
+        : tearResults.some((r) => r.status === "error")
+          ? "error"
+          : "pass"
+
+  // strobe.json is strobe's own signal that a project's benches are set up; without it nothing is run.
+  const configured = existsSync(join(root, "strobe.json"))
+  const strobeResults: StrobeResult[] = []
+  if (configured && !options.skipStrobe) {
+    for (const file of files.filter(isBench)) strobeResults.push(await runStrobeBench({ directory: root, file, base }))
+  }
+  const strobeStatus: StrobeStatus = deriveStrobeStatus(configured, strobeResults)
+
+  const verdict = deriveVerdict(tearStatus, strobeStatus)
+  const checks = {
+    tear: { status: tearStatus, files: tearResults, skipped: Boolean(options.skipTear) },
+    strobe: { status: strobeStatus, configured, files: strobeResults, skipped: Boolean(options.skipStrobe) },
+  }
+  return {
+    schema: 1,
+    generatedAt: new Date().toISOString(),
+    repo: {
+      root,
+      name: basename(root),
+      branch: git(root, "rev-parse", "--abbrev-ref", "HEAD") ?? "unknown",
+      commit: git(root, "rev-parse", "--short=10", "HEAD") ?? "unknown",
+      dirty: Boolean(git(root, "status", "--porcelain")),
+      base,
+    },
+    ...checks,
+    verdict,
+    summary: summarize(verdict, checks),
+  }
+}
+
+function deriveStrobeStatus(configured: boolean, results: StrobeResult[]): StrobeStatus {
+  if (!configured || results.length === 0) return "none"
+  if (results.some((r) => r.status === "worse")) return "fail"
+  if (results.some((r) => r.status !== "better" && r.status !== "same")) return "error"
+  return results.some((r) => r.warned) ? "warn" : "pass"
+}
+
+// Only a clean "pass" on the model tests plus a perf check that is not worse counts as passed.
+// Anything not assessed keeps the verdict short of "passed".
+function deriveVerdict(tear: TearStatus, strobe: StrobeStatus): Verdict {
+  if (tear === "fail" || strobe === "fail") return "failed"
+  if (tear === "none" && strobe === "none") return "unproven"
+  if (tear === "error" || strobe === "error") return "inconclusive"
+  if (tear === "pass" && (strobe === "pass" || strobe === "warn")) return "passed"
+  return "partial"
+}
+
+export function renderCard(report: ProofReport): string {
+  const { repo, tear, strobe } = report
+  const out: string[] = []
+  out.push("# Proof card", "")
+  out.push(`**${report.verdict.toUpperCase()}.** ${report.summary}`, "")
+  out.push("| Check | Tool | Result |", "|---|---|---|")
+  out.push(`| Model tests | tear | ${tearCell(tear)} |`)
+  out.push(`| Performance | strobe | ${strobeCell(strobe)} |`)
+  out.push("", "## Context", "")
+  out.push(`- Repository \`${repo.name}\`, branch \`${repo.branch}\`, commit \`${repo.commit}\`${repo.dirty ? ", with uncommitted changes" : ""}`)
+  out.push(`- Base for the performance comparison: ${repo.base ? `\`${repo.base}\`` : "none found"}`)
+  out.push(`- Generated ${report.generatedAt}`)
+
+  out.push("", "## Model tests", "")
+  if (tear.files.length === 0) {
+    out.push(tear.skipped ? "Not assessed: the model tests were skipped on request." : "Not assessed: no `*.tear.ts` test was found.")
+  }
+  for (const file of tear.files) {
+    out.push(`- \`${file.file}\`: ${file.status === "pass" ? "**passed**" : `**${file.status}**`} ${describeTear(file)}`)
+    for (const failure of file.failures) {
+      // The step count of a run covers all its steps; the trace below is what tear kept after shrinking.
+      const shrunk =
+        failure.unshrunkSteps !== undefined && failure.unshrunkSteps > failure.steps.length
+          ? ` (shrunk from ${failure.unshrunkSteps} steps)`
+          : ""
+      out.push(`  - ${failure.message}${shrunk}`, "", "  ```", ...failure.steps.map((step) => `  ${step}`), "  ```", "")
+      out.push(`  Replay: \`${failure.replay}\``)
+    }
+    if (file.detail) out.push("  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+  }
+
+  out.push("", "## Performance", "")
+  const noConfig = "This project has no `strobe.json`. To add a bench: `bunx @hona/strobe init --target lib`."
+  if (strobe.skipped) {
+    out.push("Not assessed: the performance comparison was skipped on request.", ...(strobe.configured ? [] : [noConfig]))
+  } else if (!strobe.configured) {
+    out.push(`Not assessed: ${noConfig}`)
+  } else if (strobe.files.length === 0) {
+    out.push("Not assessed: `strobe.json` exists but no `*.bench.ts` file was found.")
+  }
+  for (const file of strobe.files) {
+    const label = file.mode === "compare" ? `working tree against \`${report.repo.base}\`` : "the working tree against itself (A/A)"
+    const open = file.experiment
+      ? `; experiment \`${file.experiment}\` (open with \`strobe report experiment ${file.experiment} --open\`)`
+      : ""
+    out.push(`- \`${file.file}\`: **${file.status}**${file.warned ? " (warned)" : ""}, ${label}, ${(file.ms / 1000).toFixed(1)} s${open}`)
+    if (file.report) out.push("", ...file.report.split("\n"))
+    if (file.detail) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+  }
+  if (strobe.files.some((file) => file.status === "unclear")) {
+    out.push(
+      "",
+      "No decision was reached. Strobe will not guess: give each bench run at least 100 ms of work, or re-run on a quieter machine.",
+    )
+  }
+
+  out.push("", "## Not covered", "")
+  out.push("This card covers only the checks above. Unit tests, type-checking and lint are not run here.")
+  return out.join("\n") + "\n"
+}
+
+function tearCell(tear: ProofReport["tear"]): string {
+  if (tear.status === "none") return "not assessed"
+  const tests = tear.files.flatMap((file) => file.tests)
+  const runs = tests.reduce((sum, test) => sum + test.runs, 0)
+  const failed = tests.reduce((sum, test) => sum + test.failed, 0)
+  return `${tear.files.length} file${tear.files.length === 1 ? "" : "s"}, ${runs - failed}/${runs} runs passed`
+}
+
+function strobeCell(strobe: ProofReport["strobe"]): string {
+  if (strobe.status === "none") return "not assessed"
+  return strobe.files.map((file) => `${file.file}: ${file.status}${file.warned ? " (warned)" : ""}`).join("; ")
+}
+
+function describeTear(file: TearResult): string {
+  return file.tests.map((test) => `${test.passed}/${test.runs} runs, ${test.steps} steps in all`).join(", ") || `no result (${file.ms} ms)`
+}
+
+export function writeProof(report: ProofReport, directory: string): { card: string; json: string } {
+  const card = join(directory, "PROOF.md")
+  const json = join(directory, "proof.json")
+  writeFileSync(card, renderCard(report))
+  writeFileSync(json, JSON.stringify(report, null, 2) + "\n")
+  return { card, json }
+}
