@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "proof": "bun src/cli.ts",
-    "test": "bun node_modules/@anomaly/tear/bin/tear.mjs test tests/verdict.tear.ts tests/strobe-classify.tear.ts tests/cli.tear.ts tests/card.tear.ts",
+    "test": "bun node_modules/@anomaly/tear/bin/tear.mjs test tests/verdict.tear.ts tests/strobe-classify.tear.ts tests/tear-parse.tear.ts tests/strobe-parse.tear.ts tests/cli.tear.ts tests/card.tear.ts",
     "check": "tsc --noEmit -p .",
     "tools-check": "bun src/tools-check.ts",
     "host-check": "bun src/host-check.ts",

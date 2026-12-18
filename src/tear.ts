@@ -35,16 +35,15 @@ type TestLine = {
 
 const tail = (text: string, lines: number) => text.trimEnd().split("\n").slice(-lines).join("\n")
 
-// Runs one tear target (a *.tear.ts model test, a *.system.ts, or a Rust crate) and reads its JSON lines.
-export async function runTear(options: { directory: string; file: string; runs?: number }): Promise<TearResult> {
-  const { directory, file, runs } = options
-  const target = relative(directory, file)
-  const args = [toolBin("@anomaly/tear", "tear"), "test", target, "--json"]
-  if (runs) args.push("--runs", String(runs))
-  const result = await run(process.execPath, args, { cwd: directory, timeoutMs: 300_000 })
-  const base = { file: target, tests: [], failures: [], ms: result.ms }
+// Reads the JSON lines tear prints for one target into a TearResult.
+export function parseTearOutput(
+  output: { code: number | null; stdout: string; stderr: string },
+  target: string,
+  ms: number,
+): TearResult {
+  const base = { file: target, tests: [], failures: [], ms }
 
-  const tests = result.stdout
+  const tests = output.stdout
     .split("\n")
     .filter((line) => line.trimStart().startsWith("{"))
     .flatMap((line) => {
@@ -55,7 +54,7 @@ export async function runTear(options: { directory: string; file: string; runs?:
       }
     })
   if (tests.length === 0) {
-    return { ...base, status: "error", detail: tail(result.stderr || result.stdout, 12) || `tear exited with ${result.code}` }
+    return { ...base, status: "error", detail: tail(output.stderr || output.stdout, 12) || `tear exited with ${output.code}` }
   }
 
   const failures: TearFailure[] = tests.flatMap((test) =>
@@ -80,4 +79,14 @@ export async function runTear(options: { directory: string; file: string; runs?:
     })),
     failures,
   }
+}
+
+// Runs one tear target (a *.tear.ts model test, a *.system.ts, or a Rust crate) and reads its JSON lines.
+export async function runTear(options: { directory: string; file: string; runs?: number }): Promise<TearResult> {
+  const { directory, file, runs } = options
+  const target = relative(directory, file)
+  const args = [toolBin("@anomaly/tear", "tear"), "test", target, "--json"]
+  if (runs) args.push("--runs", String(runs))
+  const result = await run(process.execPath, args, { cwd: directory, timeoutMs: 300_000 })
+  return parseTearOutput(result, target, result.ms)
 }
