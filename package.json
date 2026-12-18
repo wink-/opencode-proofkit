@@ -1,6 +1,7 @@
 {
   "name": "proofkit",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "proof": "bun src/cli.ts",
