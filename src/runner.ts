@@ -1,17 +1,37 @@
 import { spawn, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { accessSync, constants, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { delimiter, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join } from "node:path"
 
 const require = createRequire(import.meta.url)
 
 export type RunResult = { code: number | null; stdout: string; stderr: string; ms: number }
 
-// Path for child processes: the directory of the *real* executable of the current runtime goes first.
+// The Bun executable used to run tool launchers (tear/strobe). Inside the OpenCode server process.execPath is
+// the compiled OpenCode binary, which cannot run arbitrary scripts, so find `bun` on PATH in that case.
+export function bunPath(execPath = process.execPath, pathEnv = process.env.PATH ?? "", platform = process.platform): string {
+  const current = basename(execPath).toLowerCase()
+  if (current === "bun" || current === "bun.exe") return execPath
+  const names = platform === "win32" ? ["bun.exe", "bun.cmd", "bun"] : ["bun"]
+  for (const directory of pathEnv.split(delimiter).filter(Boolean)) {
+    for (const name of names) {
+      const candidate = join(directory, name)
+      try {
+        accessSync(candidate, constants.X_OK)
+        return candidate
+      } catch {
+        // keep looking
+      }
+    }
+  }
+  return execPath
+}
+
+// Path for child processes: the directory of the real Bun executable goes first.
 // When Bun is installed through npm, `bun` on PATH is a shell shim with no bun.exe next to it, and
 // native tools that look for a `bun` executable (tear, strobe) fail with "program not found".
 export function childPath(): string {
-  return `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`
+  return `${dirname(bunPath())}${delimiter}${process.env.PATH ?? ""}`
 }
 
 // Runs a command without a shell, captures its output, and kills it at timeoutMs.

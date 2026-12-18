@@ -1,5 +1,5 @@
 import { relative } from "node:path"
-import { run, toolBin } from "./runner"
+import { bunPath, run, toolBin } from "./runner"
 
 export type StrobeStatus = "better" | "same" | "worse" | "unclear" | "refused" | "error"
 export type StrobeResult = {
@@ -71,6 +71,6 @@ export async function runStrobeBench(options: { directory: string; file: string;
   const target = relative(directory, file)
   const mode: StrobeResult["mode"] = base ? "compare" : "aa"
   const args = [toolBin("@hona/strobe", "strobe"), "bench", target, "--head", ".", ...(base ? ["--base", base] : ["--aa"])]
-  const result = await run(process.execPath, args, { cwd: directory, timeoutMs: 600_000 })
+  const result = await run(bunPath(), args, { cwd: directory, timeoutMs: 600_000 })
   return parseStrobeOutput(result, { file: target, mode, ms: result.ms })
 }
