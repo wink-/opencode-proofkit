@@ -1,11 +1,20 @@
 {
   "name": "proofkit",
-  "private": true,
+  "version": "0.1.0",
   "license": "MIT",
   "type": "module",
+  "exports": {
+    ".": "./src/plugin.ts",
+    "./server": "./src/plugin.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "proof": "bun src/cli.ts",
-    "test": "bun node_modules/@anomaly/tear/bin/tear.mjs test tests/card.tear.ts tests/cli.tear.ts tests/credentials.tear.ts tests/discovery.tear.ts tests/git-base.tear.ts tests/host-helpers.tear.ts tests/strobe-classify.tear.ts tests/strobe-parse.tear.ts tests/tear-parse.tear.ts tests/tools.tear.ts tests/verdict.tear.ts",
+    "test": "bun node_modules/@anomaly/tear/bin/tear.mjs test tests/card.tear.ts tests/cli.tear.ts tests/credentials.tear.ts tests/discovery.tear.ts tests/git-base.tear.ts tests/host-helpers.tear.ts tests/plugin.tear.ts tests/runner.tear.ts tests/strobe-classify.tear.ts tests/strobe-parse.tear.ts tests/tear-parse.tear.ts tests/tools.tear.ts tests/verdict.tear.ts",
     "check": "tsc --noEmit -p .",
     "tools-check": "bun src/tools-check.ts",
     "host-check": "bun src/host-check.ts",
