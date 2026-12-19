@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.1.2] - 2026-12-19
 
 ### Added
 
@@ -17,11 +17,17 @@ All notable changes to this project are documented here. The format follows
 - GitHub Action: `junit` input (default `false`) writes `proof.junit.xml` beside the proof card, and the
   `junit` output carries its path. The example and self-proof workflows enable it and upload the file with
   the card.
+- CI runs `bun run release:check` on pull requests and on pushes to `main`, so package, changelog and plugin
+  metadata stay consistent between releases.
 
 ### Changed
 
 - `bun run release:check` accepts an `Unreleased` changelog section when no release tag is given (the branch
-  check). With a tag (`--tag` or `GITHUB_REF_NAME`) the section is still an error.
+  check). With a tag (`--tag` or a tag named by the environment) the section is still an error.
+- The preflight reads a tag from the environment only when it clearly is one: `GITHUB_REF_TYPE` is `tag`, or
+  `GITHUB_REF` lies under `refs/tags/`. On branch pushes and pull requests (`GITHUB_REF_NAME` is `main` or
+  `<n>/merge`) the ref name is ignored, so the branch check runs there. `GITHUB_REF_NAME=<vX.Y.Z>` on its own
+  still names a tag, as before.
 - Each tear failure in `proof.json` carries the id of the test it came from (`test`).
 
 ## [0.1.1] - 2026-12-19
@@ -77,5 +83,6 @@ All notable changes to this project are documented here. The format follows
   `/proof` and `proofkit_tear`; GitHub Action manifest and invocation-shell tests.
 - See the Linux verification table in `README.md` for exact commands and results.
 
+[0.1.2]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2
 [0.1.1]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1
 [0.1.0]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.0

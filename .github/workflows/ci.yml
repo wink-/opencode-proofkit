@@ -17,5 +17,7 @@ jobs:
         with:
           bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
+      # Package/changelog/plugin metadata: the branch check, so an Unreleased section is fine here.
+      - run: bun run release:check
       - run: bun run check
       - run: bun run test
