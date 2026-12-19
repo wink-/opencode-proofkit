@@ -541,7 +541,8 @@ bun run fixtures       # build spikes/repos: three libraries at the commits thei
 bun run check          # typecheck against the real plugin types
 bun run test           # proofkit's own tear tests (no fixtures, credentials or model needed)
 bun run release:check  # release preflight: package/changelog/plugin metadata/tag consistency
-bun run tools-check    # the three tools against a repository, through a fake host (no model)
+bun run tools-check    # the three tools against a repository, through a fake host (no model); exits 1 with the
+                       # proof tool's sentence when a proof cannot run
 bun run auth-check     # integrations, an imported credential, and the models it unlocks (no model turn)
 bun run agents-check   # the agents the host offers and what each may do (no model turn)
 bun run embed          # one headless prompt on a real model

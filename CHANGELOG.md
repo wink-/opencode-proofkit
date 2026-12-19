@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
   fails its call with the same sentence, the way OpenCode's own tools fail for a file that is not there. If the
   proof ran but `PROOF.md` could not be written, the verdict is still reported and the missing card is said,
   where it used to be lost with the error. The CLI, the success paths and the verdict rules are unchanged.
+- `bun run tools-check` prints the one sentence `proofkit_proof` fails with when a proof cannot run, and exits 1,
+  where it used to end in Bun's report for an uncaught error, stack frames included. Its output when the proof
+  runs, and its exit code then, are as before.
 
 ## [0.1.6] - 2026-12-19
 
