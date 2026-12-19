@@ -27,7 +27,9 @@ jobs:
           # Opt-in gate: exit 1 on PARTIAL as well, for repositories where every proof must be complete.
           # Leave it off while a partial proof (for example no strobe bench) should not fail the pull request.
           # fail_on_partial: true
-          # Optional: force a base ref. Leave empty for origin/HEAD, origin/main, main, master.
+          # Optional: force a base ref. Leave empty to compare against this pull request's base branch,
+          # which fetch-depth: 0 puts in the checkout. Outside pull requests, or when that ref is missing,
+          # proofkit falls back to origin/HEAD, origin/main, main, master and says so in the log.
           # base: origin/main
 
       - name: Write job summary

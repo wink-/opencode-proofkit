@@ -11,7 +11,7 @@ inputs:
     required: false
     default: "."
   base:
-    description: "Git ref to compare strobe against. Empty uses proofkit's default base detection."
+    description: "Git ref to compare strobe against. Empty uses the pull request's base branch on pull_request events, else proofkit's default base detection."
     required: false
     default: ""
   no_base:
@@ -82,6 +82,8 @@ runs:
         PROOF_DIRECTORY: ${{ inputs.directory }}
         PROOF_BASE: ${{ inputs.base }}
         PROOF_NO_BASE: ${{ inputs.no_base }}
+        # On pull_request events the branch the pull request targets; empty on other events.
+        PROOF_PR_BASE: ${{ github.base_ref }}
         PROOF_RUNS: ${{ inputs.runs }}
         PROOF_SKIP_TEAR: ${{ inputs.skip_tear }}
         PROOF_SKIP_STROBE: ${{ inputs.skip_strobe }}

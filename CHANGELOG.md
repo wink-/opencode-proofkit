@@ -13,6 +13,16 @@ All notable changes to this project are documented here. The format follows
   are unchanged and written before the exit; the action's `exit-code` output carries the effective code, and
   the sticky comment still posts the `PARTIAL` card. The example workflow documents the input and leaves it
   off.
+- GitHub Action: on `pull_request` events, with `base` and `no_base` unset, the action compares against the
+  branch the pull request targets (`origin/<base_ref>`), when the checkout has that ref. Precedence is
+  `no_base`, then `base`, then the pull request's base, then proofkit's own detection. A missing ref is
+  reported with a warning annotation and the default detection is used; the proof never fails for it.
+
+### Fixed
+
+- With `--fail-on-partial` the line that names the gate is printed only when the gate is what makes the run
+  exit 1. It used to be printed for every partial proof, also when a failed JUnit export (exit 3) had caused
+  the exit.
 
 ### Changed
 

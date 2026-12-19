@@ -50,6 +50,8 @@ apply to it.
 - **Strict gate:** with `--fail-on-partial` a `PARTIAL` proof exits 1 instead of 0, for repositories where a
   proof must be complete. Nothing else changes: the verdict is still `PARTIAL`, the card says so, `proof.json`
   and any JUnit XML are written first, and `passed`, `failed`, `inconclusive` and `unproven` keep their codes.
+  One line names the gate when it is what makes the run exit 1; when a JUnit export fails instead, the run
+  exits 3 with only the `junit error:` line.
 - **JUnit XML:** with `--junit <path>` the same report is also written as JUnit XML, for test reporters and
   dashboards. A relative path is taken from the repository being checked, so the file sits beside `PROOF.md`
   and `proof.json`. The file holds one suite per tear test file and per strobe bench, and nothing else:
@@ -92,7 +94,9 @@ jobs:
           junit: true
           # Opt-in gate: exit 1 on PARTIAL as well. Leave it off while a partial proof should pass.
           # fail_on_partial: true
-          # base: origin/main   # omit for origin/HEAD, origin/main, main, master detection
+          # Optional: force a base ref. Leave empty to compare against this pull request's base branch,
+          # which fetch-depth: 0 puts in the checkout; proofkit falls back to its own detection otherwise.
+          # base: origin/main
       - name: Upload proof card
         if: always()
         uses: actions/upload-artifact@v4
@@ -105,7 +109,8 @@ jobs:
           if-no-files-found: warn
 ```
 
-Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_base` (default `false`; forces
+Inputs: `directory` (default `.`), `base` (default empty = the pull request's base branch on
+`pull_request` events, else auto-detect), `no_base` (default `false`; forces
 `--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`),
 `bun_version` (default `1.4.5`), `comment` (default `false`), `token` (optional; defaults to `github.token`),
 `junit` (default `false`), and `fail_on_partial` (default `false`). Outputs: `verdict` (`passed`, `failed`,
@@ -123,6 +128,13 @@ the path to a JUnit test reporter.
 With `fail_on_partial: true` the action passes `--fail-on-partial`: a `PARTIAL` proof makes the step exit 1 and
 `exit-code` reports 1, while `verdict` stays `partial` and the card is unchanged. The sticky comment runs
 regardless (`if: always()`) and posts the `PARTIAL` card.
+
+On a `pull_request`, with `base` and `no_base` unset, the action compares against the branch the pull request
+targets: it passes `--base origin/<base branch>`, as long as the checkout has that remote ref, which it does
+with `fetch-depth: 0`. When the ref is missing (a shallow checkout) the action posts a warning annotation and
+proofkit's default detection is used; the proof never fails for this. On other events nothing changes. The
+precedence is `no_base`, then `base`, then the pull request's base, then the default detection. When the pull
+request's base is used, the step log says so in a `proofkit: base is …` line.
 
 When `comment: true`, the action posts or updates one sticky PR comment containing the verdict, headline,
 key stats, workflow-run link, and a short card excerpt. The caller workflow must grant
@@ -177,7 +189,8 @@ PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`, 
 - **Performance:** a `strobe.json` and `*.bench.ts` files (`bunx @hona/strobe init --target lib` writes a first
   one). Use `script()` targets and give each run at least 100 ms of work.
 - The base for the comparison is detected from `origin/HEAD`, else `origin/main`, `main`, `origin/master` or `master`;
-  override with `--base` or force an A/A comparison with `--no-base`.
+  override with `--base` or force an A/A comparison with `--no-base`. The GitHub Action tries the pull request's
+  base branch before that detection; see [GitHub Action](#github-action).
 
 ## An embedded host has no credentials
 
@@ -238,7 +251,7 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 18 tests, 50/50 runs each (900/900), about 40 s |
+| `bun run test` | 18 tests, 50/50 runs each (900/900), about 54 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
@@ -252,6 +265,12 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `bun run proof --dir spikes/repos/strobe-init --fail-on-partial` | `PASSED`, exit 0: the gate leaves a passed proof alone. With both checks skipped (`UNPROVEN`), the flag on: exit 2 |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` and `PROOF_FAIL_ON_PARTIAL=true` | exit 1; outputs `verdict=partial`, `exit-code=1`, `junit=`; the card is written and says `PARTIAL`. With `PROOF_FAIL_ON_PARTIAL=false`: exit 0, `exit-code=0`. With `PROOF_JUNIT=true` as well: `junit=<repo>/proof.junit.xml`, the XML written (2 tests, 1 skipped) before the exit |
 | `bash scripts/action-proof.sh` with `PROOF_FAIL_ON_PARTIAL=maybe` | exit 2, `invalid boolean input 'maybe' (use true or false)`, no outputs written |
+| `bun src/cli.ts --dir spikes/repos/camelcase --fail-on-partial --junit <a regular file>/proof.junit.xml` | exit 3; `junit error: could not write …` on stderr; no gate line; the card is written and says `PARTIAL`. With a writable path: exit 1 and the gate line |
+| `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=<scratch checkout>` and `PROOF_PR_BASE=release/1.x`, a remote ref that checkout has | exit 0; the log says `proofkit: base is origin/release/1.x (the pull request's base branch)`; the card's base is `origin/release/1.x` |
+| same with `PROOF_PR_BASE=nope/xyz`, which the checkout does not have | exit 0; `::warning::pull request base 'origin/nope/xyz' is not in this checkout, so proofkit uses its default base detection. …`; the card's base is what the default detection found |
+| same with `PROOF_PR_BASE` empty, and with it unset | exit 0; nothing about a pull request base in the log; the default detection is used |
+| same with `PROOF_PR_BASE=release/1.x` and `PROOF_NO_BASE=true`, then with `PROOF_BASE=origin/master` | the explicit input wins: the card's base is `none found` (A/A), respectively `origin/master`; no line about a pull request base |
+| `PROOF_DIRECTORY=<an empty directory, no git>` with `PROOF_PR_BASE=develop` | the warning, then the proof runs: `UNPROVEN`, exit 2 |
 | `bun run release:check` | `Release preflight: ok`, package 0.1.2, tag not checked (the branch check), with `## Unreleased` at the top of `CHANGELOG.md` |
 | `bun run release:check -- --tag v0.1.2` | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.2] heading before tagging v0.1.2` |
 | `bun run release:check -- --tag v0.1.1` | failed, exit 1: the same Unreleased error, then `tag v0.1.1 does not match package version 0.1.2` |
