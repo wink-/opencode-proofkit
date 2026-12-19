@@ -8,15 +8,15 @@ what failed. The card says what was checked, what was not, and never claims more
 Built on Anomaly's opencode v2 SDK and plugin API, [tear](https://github.com/anomalyco/tear) (deterministic
 model tests) and [strobe](https://github.com/anomalyco/strobe) (statistical performance verdicts). All
 MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors. Current pin:
-`@opencode/plugin`, `@opencode/schema`, and `@opencode/sdk` **2.6.4**. proofkit is server-only, with no GUI/TUI
-part, so the OpenCode 2.6.4 GUI contract 1.22 does not apply. Release notes: [CHANGELOG.md](CHANGELOG.md).
+`@opencode/plugin`, `@opencode/schema`, and `@opencode/sdk` **2.6.5**. proofkit is server-only, with no GUI/TUI
+part, so the OpenCode 2.6.4/2.6.5 GUI contract 1.22 does not apply. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
-Requirements: OpenCode V2 with a plugin API compatible with `@opencode/plugin` 2.6.4, Bun 1.4.5+ on `PATH` for
+Requirements: OpenCode V2 with a plugin API compatible with `@opencode/plugin` 2.6.5, Bun 1.4.5+ on `PATH` for
 the CLI and the tear/strobe tools, and git. Tested on Linux arm64 and Windows 11. If Bun is missing, `/proof`
 reports an actionable error instead of running the checks. proofkit is server-only: it exports the server parts
-`.` and `./server`, with no `./gui-experimental` or `./tui` part, so the OpenCode 2.6.4 GUI contract 1.22 does not
+`.` and `./server`, with no `./gui-experimental` or `./tui` part, so the OpenCode 2.6.4/2.6.5 GUI contract 1.22 does not
 apply to it.
 
 - **OpenCode from GitHub (one line):**
@@ -37,7 +37,7 @@ apply to it.
   key: the public repository is fetched over HTTPS. It is an npm install of the package and its dependencies
   into `$XDG_CACHE_HOME/opencode/npm/` (229 packages, about 400 MB, 42–53 s here). Do not write
   `…opencode-proofkit@v0.1.8`: that is tried over SSH and fails.
-  Checked with OpenCode 2.6.4 and 2.6.3 on Linux arm64, Dec 19 2026 (see the released-tag tables below).
+  Checked with OpenCode 2.6.5, 2.6.4 and 2.6.3 on Linux arm64, Dec 19 2026 (see the released-tag tables below).
 - **Local development:** clone the repository and run `bun install`. With this checkout open in OpenCode, the
   plugin is auto-discovered from `.opencode/plugins/proofkit/`, which re-exports the same `src/plugin.ts` entry
   the package exports. To load a checkout globally instead, add its absolute path to `plugins` in
@@ -350,8 +350,8 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
 
 ## Verified on Linux (arm64), Dec 18–19 2026
 
-Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, OpenCode 2.6.3 and 2.6.4. The first pass had no
-credentials or model configured; the live-model rows below used the stored Z.AI Coding Plan credential through
+Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, OpenCode 2.6.3, 2.6.4 and 2.6.5. The first pass had
+no credentials or model configured; the live-model rows below used the stored Z.AI Coding Plan credential through
 `PROOFKIT_IMPORT` (secrets were not logged). A fresh checkout with `bun install` (338 packages):
 
 | Command | Result |
@@ -434,6 +434,26 @@ Name the model: without `PROOFKIT_MODEL` the host's default was `opencode/gemini
 `Spend limit exhausted`. The Windows-machine observations (the npm Bun shim and the `strobe run` refusal) were not
 re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/builds/`, not `%LOCALAPPDATA%`.
 
+### OpenCode 2.6.5 upgrade check, Dec 19 2026
+
+Dependencies bumped from `@opencode/*` 2.6.4 to **2.6.5**; the server-side declarations are unchanged. In
+`@opencode/plugin` only `package.json` and one doc-comment line of `gui-experimental/opencode.d.ts` differ; in
+`@opencode/schema` only `package.json`; `@opencode/sdk` keeps its public declarations and changes one internal type
+(`dist/internal/host.d.ts`) that none of proofkit's imports names. proofkit imports `@opencode/plugin`,
+`@opencode/plugin/promise/tool`, `@opencode/schema/tool` and the root of `@opencode/sdk`. The package version stays
+0.1.8: this is a pin move, not a release.
+
+| Command | Result |
+|---|---|
+| `bun run check` with 2.6.5 types | passed |
+| `bun run test` with 2.6.5 types | 20 tests, 50/50 runs each (1000/1000) |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.5 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 25.5 s, 3 steps, tools `read` and `shell`, with the fixture's tracked files and `HEAD` unchanged afterwards, cost 0 |
+| `bun run tools-check` with 2.6.5 SDK | exit 0 twice: `proofkit_proof` `PASSED` on the first run and `INCONCLUSIVE` on the second (tear 50/50 both times; the strobe comparison found performance not worse than the base once and could not decide the next time); `proofkit_tear` pass 50/50; `proofkit_strobe` `unclear (warned)` |
+| Isolated OpenCode **2.6.5** server + the released package (`v0.1.8`) | see the released-tag table below |
+
+The two `proofkit_proof` verdicts differ only in the strobe comparison, which is statistical and ran on a loaded
+2-core VM; nothing failed in either run.
+
 ### Released tag `v0.1.6` in OpenCode, Dec 19 2026
 
 Everything below ran isolated: a wrapper with an empty environment (`env -i`), its own `HOME` and `XDG_*`
@@ -486,8 +506,9 @@ build in one run from a clean root.
 Everything below ran isolated: a wrapper with an empty environment (`env -i`), its own `HOME` and `XDG_*`
 directories in a temporary location, and `serve --hostname 127.0.0.1 --port <its own>`. No credentials existed
 in it. The released tag was checked on both an OpenCode 2.6.4 and an OpenCode 2.6.3 build, on Linux arm64, each
-build in one run from a clean root. `/proof` ran on a scratch git repository holding one passing model test,
-`split.tear.ts`, with `@anomaly/tear` as its own devDependency and no strobe bench.
+build in one run from a clean root, and later that day once more on an OpenCode 2.6.5 build. `/proof` ran on a
+scratch git repository holding one passing model test, `split.tear.ts`, with `@anomaly/tear` as its own
+devDependency and no strobe bench.
 
 | Scenario | Result |
 |---|---|
@@ -496,6 +517,7 @@ build in one run from a clean root. `/proof` ran on a scratch git repository hol
 | The turn that `/proof` starts on that server | the command's text reached the session as its user message (`PARTIAL: Some checks passed; … The proof card is at …/PROOF.md. What to do next depends on the verdict: …`). The agent (the anonymous `opencode/big-pickle`, no credentials, cost 0) read `PROOF.md` and answered "The proof card verdict is **PARTIAL** — no checks failed. … Per the guidance for a PARTIAL verdict, I'm reporting the card as-is and making no code, test, or bench changes." The turn ended 6 s later with the session `idle`, outcome `succeeded` |
 | The three tools on that server, as the agent sees them | asked through `POST /api/session/{id}/prompt` for its `proofkit_*` tools, in a turn of its own: it searched the Code Mode catalog, which lists `tools.proofkit_proof`, `tools.proofkit_strobe` and `tools.proofkit_tear` with their signatures, and nothing else for `proofkit`; it named the three; it ran `tools.proofkit_tear({ file: "split.tear.ts" })` → `split.tear.ts: pass (50/50 runs passed)`; and it answered with that exact return value and "No files were changed." 7 s, outcome `succeeded` |
 | The same on an OpenCode **2.6.3** build | `/api/plugin` active from the same commit, again the only plugin that is not OpenCode's own; `/api/command` lists `proof`; the command returned 204 and wrote a **`PARTIAL` card** at once (`split.tear.ts` passed 50/50 runs). The agent read the card and answered "**Verdict: PARTIAL** (nothing failed). …". Asked for its tools in a turn of its own, it searched the catalog for the same three entries, and `tools.proofkit_tear({ file: "split.tear.ts" })` gave `split.tear.ts: pass (50/50 runs passed)`. Both turns ended `idle`, outcome `succeeded` (8 s and 20 s) |
+| `v0.1.8` on an OpenCode **2.6.5** build, later that day: install, load and `/proof` (the tools turn was not repeated) | `plugin add github:wink-/opencode-proofkit#v0.1.8` exit 0 (47 s), resolved to the same commit, with `@opencode/*` 2.6.4 in its lock as the release pins them; `/api/plugin` active from that commit, again the only plugin that is not OpenCode's own; `/api/command` lists `proof`; the command wrote a **`PARTIAL` card** two seconds later (`split.tear.ts` passed 50/50 runs, 600 steps). The agent read the card and answered "**Verdict: PARTIAL** (nothing failed). …"; the session ended with outcome `succeeded`, 14 s after the command, cost 0 |
 | The released package's command line | from the installed package, `bun …/node_modules/proofkit/src/cli.ts --version`, and `-V`, print `0.1.8` and exit 0; `--help` prints its 23 lines and exits 0; `--unknown` prints `error: unknown option --unknown` and exits 1. Run in an empty directory, on the install of each build, none of them wrote a card. The package has no `bin` entry: a checkout has `bun run proof`, an installed copy is run from its path |
 | The `#main` form, and the `@` form | `plugin add github:wink-/opencode-proofkit#main` (2.6.4 build): exit 0 (42 s), written as given, `proofkit` 0.1.8, resolved to `main`'s head `7404650…`, today the tag's own commit. `github:wink-/opencode-proofkit@v0.1.8` fails at once (exit 1 in a second): the installer tries it over SSH (`git@github.com: Permission denied (publickey)` without a key) and writes no configuration. The `#` form needs no key |
 | Where the server is started | OpenCode loads project plugins from the server's working directory. The servers above were started in a directory without a project plugin, so the package was the only proofkit. Checked the other way round as well, on the 2.6.4 build with the same install and the server started in a checkout of this repository with `bun install` done: `/api/plugin` listed a `local` proofkit (`…/.opencode/plugins/proofkit`, `active`) beside the `package` one, and the package's state was `failed`, `Duplicate plugin ID: proofkit` (see [Known limits](#known-limits)) |
@@ -530,7 +552,7 @@ build in one run from a clean root. `/proof` ran on a scratch git repository hol
 - **The host's default model is whatever its catalog offers right then.** See "An embedded host has no
   credentials" above for how an imported credential changes it a few seconds later. On this Linux host the
   no-model default was `opencode/gemini-helium` and failed with `Spend limit exhausted`; name `PROOFKIT_MODEL`.
-- **OpenCode 2.6.4 GUI contract 1.22 does not apply to proofkit.** proofkit exports only the server parts `.`
+- **OpenCode 2.6.4/2.6.5 GUI contract 1.22 does not apply to proofkit.** proofkit exports only the server parts `.`
   and `./server`; it has no `./gui-experimental` or `./tui` part, so the new GUI slots/menus, shaders, storage,
   registries, and Desktop scoped `Commands.Run` permissions are not used. The host refactors in 2.6.4 are
   desktop plugin-host internals; the server `CommandDefinition` remains `name`/`description`/`execute`.
@@ -548,7 +570,7 @@ build in one run from a clean root. `/proof` ran on a scratch git repository hol
   count as a tag), the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
-  the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, who the sticky PR comment may
+  the 2.6.5 dependency pin, GitHub Action manifest/invocation behavior, who the sticky PR comment may
   update and what keeps repository text inside its code span or fence (both against a fake `gh`), and
   embedded-host helpers (timeouts,
   settling, model waits, execution/quiet events, credential filtering) without real credentials or models. Live
