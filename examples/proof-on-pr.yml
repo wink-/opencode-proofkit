@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   proof:
@@ -21,6 +22,7 @@ jobs:
         uses: wink-/opencode-proofkit@main
         with:
           directory: .
+          comment: true
           # Optional: force a base ref. Leave empty for origin/HEAD, origin/main, main, master.
           # base: origin/main
 

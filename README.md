@@ -59,6 +59,7 @@ on:
   pull_request:
 permissions:
   contents: read
+  pull-requests: write
 jobs:
   proof:
     runs-on: ubuntu-latest
@@ -71,6 +72,7 @@ jobs:
         uses: wink-/opencode-proofkit@main
         with:
           directory: .
+          comment: true
           # base: origin/main   # omit for origin/HEAD, origin/main, main, master detection
       - name: Upload proof card
         if: always()
@@ -84,16 +86,23 @@ jobs:
 ```
 
 Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_base` (default `false`; forces
-`--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`), and
-`bun_version` (default `1.4.5`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`,
-or `unknown`) and `exit-code` (0, 1, or 2). The action step exits with the proof CLI code; use `if: always()` on
-later steps that upload artifacts or write a summary. A complete caller workflow is in
+`--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`),
+`bun_version` (default `1.4.5`), `comment` (default `false`), and `token` (optional; defaults to
+`github.token`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`, or `unknown`) and
+`exit-code` (0, 1, or 2). The action step exits with the proof CLI code; use `if: always()` on later steps that
+upload artifacts, write a summary, or post a comment. A complete caller workflow is in
 [`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of `@main` for reproducible CI.
 
+When `comment: true`, the action posts or updates one sticky PR comment containing the verdict, headline,
+key stats, workflow-run link, and a short card excerpt. The caller workflow must grant
+`permissions: pull-requests: write` (plus `contents: read`). Fork pull requests have read-only tokens, so a
+comment permission failure skips the comment without failing the proof; non-PR events and missing tokens skip
+too. Reruns update the same comment through a hidden marker instead of adding duplicates.
+
 This repository runs its own action on pull requests and pushes to `main` in
-[`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`) and uploading
-`PROOF.md`/`proof.json` as the `proof-card` artifact. The first PR #9 run reported `PARTIAL` (exit 0; 16 model
-tests, 800/800 runs) and uploaded the card.
+[`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`), posting a sticky
+PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`/`proof.json` as the `proof-card`
+artifact.
 
 ## Verdicts
 
@@ -172,12 +181,12 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 15 tests, 50/50 runs each (750/750), about 22 s |
+| `bun run test` | 16 tests, 50/50 runs each (800/800), about 28 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` | exit 0; outputs `verdict=partial`, `exit-code=0`; card `PARTIAL` |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 20 model tests, 1000/1000 runs (5 fixture tests + 15 in `tests/`) |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 21 model tests, 1050/1050 runs (5 fixture tests + 16 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -198,7 +207,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | Command | Result |
 |---|---|
 | `bun run check` with 2.6.4 types | passed |
-| `bun run test` with 2.6.4 types | 15 tests, 50/50 runs each (750/750) |
+| `bun run test` with 2.6.4 types | 16 tests, 50/50 runs each (800/800) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
 | Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
@@ -280,6 +289,7 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
 | `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card |
 | `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict` and `exit-code` |
+| `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, card excerpt; safe skips |
 | `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |
 | `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`/`proof.json` |
 | `CHANGELOG.md` | Release notes for v0.1.0 and later |
