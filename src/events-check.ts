@@ -1,13 +1,15 @@
 // Watches the event stream of one headless prompt: which events fire, and when the reply exists.
-// Usage: PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=opencode-go/<model> bun src/events-check.ts
+// Usage: PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun src/events-check.ts
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { OpenCode } from "@opencode/sdk"
 import { importCliCredentials } from "./credentials"
+import { waitForModel } from "./host"
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const [providerID, modelID] = (process.env.PROOFKIT_MODEL ?? "").split("/")
+if (!providerID || !modelID) throw new Error("PROOFKIT_MODEL=provider/model is required")
 const imports = (process.env.PROOFKIT_IMPORT ?? "").split(",").filter(Boolean)
 const workdir = mkdtempSync(join(tmpdir(), "proofkit-events-"))
 const started = Date.now()
@@ -17,11 +19,9 @@ const opencode = await OpenCode.create({ log: { level: "warn", emit: () => {} } 
 const controller = new AbortController()
 try {
   if (imports.length) await importCliCredentials(opencode.credential.create, imports)
-  // Wait for the requested model to appear in the catalog.
-  for (let ready = false; !ready; ) {
-    ready = (await opencode.model.list({ location: { directory: workdir } })).data.some((m) => m.providerID === providerID && m.id === modelID)
-    if (!ready) await sleep(500)
-  }
+  // Wait for the requested model to appear in the catalog; a missing credential fails with an actionable error
+  // after the wait instead of polling forever.
+  await waitForModel(opencode, workdir, { providerID, id: modelID })
   const session = await opencode.sessions.create({ location: { directory: workdir }, model: { providerID, id: modelID } })
   console.log(at(), "session created")
 

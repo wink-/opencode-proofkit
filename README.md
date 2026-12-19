@@ -72,7 +72,9 @@ requested entry with `credential.create`. Secrets pass from the CLI's output int
 never logged or written to disk.
 
 Import the **account sign-in** (`PROOFKIT_IMPORT=opencode`). That alone unlocks `opencode-go` and the Console
-providers, exactly as the CLI sees them: 56 models across six providers. The separate "OpenCode Go" API-key
+providers, exactly as the CLI sees them. The separate **Z.AI Coding Plan** key is its own integration
+(`zai-coding-plan`): import it by name for z.ai models, for example
+`PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4`. The separate "OpenCode Go" API-key
 entry is expired (the gateway says so) and the CLI does not depend on it.
 
 The import is not effective the moment it returns. One to three seconds later the catalog changes, and the
@@ -111,10 +113,11 @@ commit it was verified against, copies its proofs in, and builds the sample pack
 `bun run proof --dir spikes/repos/ms` runs any of it again. The sources are in a dot-directory because a copy of
 a test whose library is not there yet would fail the whole-tree proof of a fresh checkout.
 
-## Verified on Linux (arm64), Dec 18 2026
+## Verified on Linux (arm64), Dec 18–19 2026
 
-Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, no credentials or model configured. A fresh
-checkout with `bun install` (338 packages):
+Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, OpenCode 2.6.3. The first pass had no
+credentials or model configured; the live-model rows below used the stored Z.AI Coding Plan credential through
+`PROOFKIT_IMPORT` (secrets were not logged). A fresh checkout with `bun install` (338 packages):
 
 | Command | Result |
 |---|---|
@@ -125,16 +128,25 @@ checkout with `bun install` (338 packages):
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 19 model tests, 950/950 runs (5 fixture tests + 14 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
+| `opencode auth export` (CLI 2.6.3) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
+| `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
+| `PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run embed` | exit 1 after ~60 s: `model zai-coding-plan/glm-5.4 is not available to the embedded host` because the z.ai key was not imported |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run embed` | exit 0, 8.6 s: `session.execution.succeeded`, reply `OK`, cost 0, tokens `{input: 6643, output: 2, reasoning: 13}` |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run events-check` | exit 0, 9.5 s: `session.execution.succeeded`, reply `OK`; event stream included `session.execution.started` through `session.execution.succeeded` |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` | exit 0: `/proof` registered; card `PARTIAL`; agent run `session.execution.succeeded` in 17.8 s, 2 steps, tool `read`, cost 0 |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan bun run embed` (no model named) | script exit 0 but session `failed` in 8.0 s: default was `opencode/gemini-helium`, `AI.Error: Spend limit exhausted`; no assistant text |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan bun run host-check spikes/repos/camelcase` (no model named) | `/proof` still wrote `PARTIAL`; agent run `session.execution.failed` in 15.6 s, no text |
+| Isolated OpenCode 2.6.3 server + plugin from `main` | `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed inside the server with `camelcase.tear.ts: pass (50/50 runs passed)` |
 | `bun run models` / `bun run agents-check` | 10 free models on `opencode` / 7 agents |
 
 The strobe comparisons on the 2-core VM took 10–29 s and returned `same (±2%) (warned)` in some runs and
 `unclear (warned)` in another, with warnings for running in a VM, `VariantPlacement` and `OverheadBudget`. The VM
 can reach a verdict on the small sample, but it is not reliably quiet.
 
-Not run here: `bun run embed`, `bun run host-check`, `bun run events-check` and `PROOFKIT_IMPORT=...` need a model and
-OpenCode CLI credentials, which this lab does not hold. The Windows-machine observations (the npm Bun shim and the
-`strobe run` refusal) were not re-tested. On Linux strobe kept its base checkout under
-`~/.local/share/strobe/builds/`, not `%LOCALAPPDATA%`.
+Live-model runs used the stored Z.AI Coding Plan credential through `PROOFKIT_IMPORT`; secrets were not logged.
+Name the model: without `PROOFKIT_MODEL` the host's default was `opencode/gemini-helium`, which failed with
+`Spend limit exhausted`. The Windows-machine observations (the npm Bun shim and the `strobe run` refusal) were not
+re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/builds/`, not `%LOCALAPPDATA%`.
 
 ## Known limits
 
@@ -155,7 +167,11 @@ OpenCode CLI credentials, which this lab does not hold. The Windows-machine obse
   its first request: empty for a moment, then the built-ins, then what the user configured. One read means
   nothing; poll until the list holds still (`settled()` in `src/host.ts`).
 - **The host's default model is whatever its catalog offers right then.** See "An embedded host has no
-  credentials" above for how an imported credential changes it a few seconds later.
+  credentials" above for how an imported credential changes it a few seconds later. On this Linux host the
+  no-model default was `opencode/gemini-helium` and failed with `Spend limit exhausted`; name `PROOFKIT_MODEL`.
+- **`PROOFKIT_IMPORT` must name every integration you need.** `opencode` imports the account sign-in and unlocks
+  `opencode-go`/Console, but the separate `zai-coding-plan` key must be imported by name for z.ai models. Without
+  it a named z.ai model waits 60 s and fails with `model ... is not available to the embedded host`.
 - **Completion is `session.execution.succeeded` / `.failed` / `.interrupted`.** `session.idle` exists as a
   message type but is not what the event stream emits at the end of a run.
 - **The user's global config leaks into an embedded host:** their MCP servers, skills and agents. Here the
@@ -166,9 +182,9 @@ OpenCode CLI credentials, which this lab does not hold. The Windows-machine obse
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, and embedded-host
   helpers (timeouts, settling, model waits, execution/quiet events, credential filtering) without real
-  credentials or models. It does not cover successful live `runTear`/`runStrobeBench` subprocess execution,
-  spawning `opencode auth export`, or an embedded host with real credentials/models. `tools-check` smoke-tests
-  the three tools against the sample fixture.
+  credentials or models. Live `runTear`/`runStrobeBench` success is covered by `tools-check` and the OpenCode
+  server smoke above; the real-model `embed`/`events-check`/`host-check` runs are manual diagnostics, not tear
+  tests. Tests do not cover spawning `opencode auth export`.
 - **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
   `%LOCALAPPDATA%\strobe\builds\` on Windows (on Linux, `~/.local/share/strobe/builds/`) and registers it as a git
   worktree of the repository; experiments are kept under the same directory's `experiments/`.
@@ -217,10 +233,10 @@ bun run host-check     # /proof plus the agent's response on a real model
 ```
 
 `embed`, `events-check` and `host-check` need credentials and a model. `PROOFKIT_MODEL` is optional (the configured
-default is used) but makes the wait for the model exact:
+default is used) but naming it avoids the free/default-model fallback and makes the wait exact:
 
 ```sh
-PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=opencode-go/deepseek-v4.1-flash bun run host-check spikes/repos/camelcase
+PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase
 ```
 
 Run logs are not kept in the repository. Most of the runs in the tables above left one in `spikes/*.log` on the

@@ -1,6 +1,6 @@
 // Runs the whole loop once inside an embedded opencode host, on a real model: the plugin registers,
 // /proof runs and writes its card, and the agent answers from the card.
-// Usage: PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=provider/model [PROOFKIT_AGENT=build] bun src/host-check.ts [directory]
+// Usage: PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 [PROOFKIT_AGENT=build] bun src/host-check.ts [directory]
 //   The directory defaults to spikes/repos/camelcase; without PROOFKIT_MODEL the session's default model is used.
 import { existsSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
