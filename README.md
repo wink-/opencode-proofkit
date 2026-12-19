@@ -58,6 +58,9 @@ apply to it.
 - **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]
   [--junit <path>] [--fail-on-partial]`. Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or
   unproven, 3 when `--junit` was given and the XML could not be written.
+- **Help and version:** `bun run proof --help` (or `-h`) prints the options with their defaults and the exit
+  codes; `bun run proof --version` (or `-V`) prints the package's version. Both exit 0, and neither runs a
+  proof nor writes a card. An unknown option still prints one `error:` line and exits 1.
 - **Strict gate:** with `--fail-on-partial` a `PARTIAL` proof exits 1 instead of 0, for repositories where a
   proof must be complete. Nothing else changes: the verdict is still `PARTIAL`, the card says so, `proof.json`
   and any JUnit XML are written first, and `passed`, `failed`, `inconclusive` and `unproven` keep their codes.
@@ -460,6 +463,17 @@ build in one run from a clean root.
 | How the sessions above were read | `GET /api/session/{id}/message`: a turn's end is its `idle` message (`outcome: succeeded`); a tool call keeps its result in `state.content`, and a Code Mode call lists the tools it ran, with their status, in `state.metadata.toolCalls`. The rows above quote those, not only what the agent wrote |
 | One installer failure that was the disk's | one `#main` install on the 2.6.4 build failed with `EDQUOT` (disk quota exceeded on write): the temporary filesystem still held the earlier isolated installs, about 1 GB each, and had 1.3 GB free. Retried after removing them, it installed (58 s). A matter of the disk, not of the package |
 
+### Command line: `--help` and `--version`, Dec 19 2026
+
+| Command | Result |
+|---|---|
+| `bun src/cli.ts --help`, and `-h` | 23 lines: the two usage lines, what the command does, each option with its default, `-h, --help`, `-V, --version`, and the four exit codes; exit 0; no `PROOF.md` or `proof.json` written |
+| `bun src/cli.ts --version`, and `-V` | `0.1.7`, the `version` in `package.json`; exit 0; nothing written |
+| `bun src/cli.ts --version --help` | the help: help is answered before version |
+| `bun src/cli.ts --unknown`, then `bun src/cli.ts -v` | `error: unknown option --unknown`, then `error: unknown option -v`: one line on stderr, nothing on stdout; exit 1 |
+| `bun src/cli.ts --dir` | `error: --dir needs a value`; exit 1, as before |
+| `tests/cli.tear.ts` under the release runner | 50/50 runs, 2000 steps: the parser takes `--help`, `-h`, `--version` and `-V` beside the other options and still rejects an unknown option, even beside `--help`; the command answers help and version with exit 0, in-process and as `bun src/cli.ts`, and writes no card; a bad option is one `error:` line and exit 1 |
+
 ## Known limits
 
 - **A clean change comes out `INCONCLUSIVE` on the Windows desktop.** Strobe decides a large difference in 15–30 s
@@ -494,7 +508,7 @@ build in one run from a clean root.
   `opencode_console` MCP server fails to authenticate in the host (401, `needs_auth`). Harmless, but noisy.
 - **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
-  recorded/synthetic output, CLI argument parsing, card rendering, JUnit XML rendering and escaping, git base
+  recorded/synthetic output, CLI argument parsing with `--help` and `--version`, card rendering, JUnit XML rendering and escaping, git base
   detection, file discovery and the `.proofkitignore` rules, release preflight (metadata, and which environments
   count as a tag), the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
@@ -535,7 +549,7 @@ build in one run from a clean root.
 | `src/tools.ts` | The three agent tools |
 | `src/fault.ts` | What `/proof` and `proofkit_proof` say when a proof cannot run, or when its card cannot be written |
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
-| `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
+| `src/cli.ts` | Command-line entry (`bun run proof`), `--help` and `--version`, and argument parsing |
 | `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, JUnit XML, release preflight, and the GitHub Action |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, release preflight, typecheck, proofkit's own tear tests |
 | `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card and `proof.junit.xml` |

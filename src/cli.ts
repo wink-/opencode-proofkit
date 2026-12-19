@@ -1,14 +1,51 @@
 // Command-line entry: run a proof and write PROOF.md + proof.json into the repository.
-//   bun src/cli.ts [--dir <path>] [--base <ref> | --no-base] [--runs <n>] [--skip-strobe] [--skip-tear]
-//                  [--junit <path>] [--fail-on-partial]
+//   bun run proof [--dir <path>] [--base <ref> | --no-base] [--runs <n>] [--skip-strobe] [--skip-tear]
+//                 [--junit <path>] [--fail-on-partial]
+//   bun run proof --help | --version
 // Exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven; 3 when --junit was asked for and
 // the XML could not be written. With --fail-on-partial a partial proof exits 1 instead of 0: the verdict,
 // the card and the other codes stay the same, and everything is written before the exit.
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { exportJUnit } from "./junit"
 import { proof, writeProof, type ProofOptions, type ProofReport, type Verdict } from "./proof"
 
-export type CliOptions = ProofOptions & { junit?: string; failOnPartial?: boolean }
+export type CliOptions = ProofOptions & { junit?: string; failOnPartial?: boolean; help?: boolean; version?: boolean }
+
+export function help(): string {
+  return [
+    "usage: bun run proof [options]",
+    "       bun src/cli.ts [options]",
+    "",
+    "Runs every tear test and strobe bench of the repository, writes PROOF.md and proof.json there, and",
+    "reports the verdict.",
+    "",
+    "options:",
+    "  --dir <path>         the repository to prove (default: the working directory)",
+    "  --base <ref>         the Git ref to compare performance against (default: the default branch)",
+    "  --no-base            compare strobe's variant against itself (A/A) instead of a base",
+    "  --runs <n>           runs per tear test (default: 50)",
+    "  --skip-strobe        leave the strobe benches out",
+    "  --skip-tear          leave the tear tests out",
+    "  --junit <path>       also write the report as JUnit XML there, relative to the repository",
+    "  --fail-on-partial    exit 1 on a partial proof",
+    "  -h, --help           print this help and exit; nothing is run",
+    "  -V, --version        print the version and exit; nothing is run",
+    "",
+    "exit code:",
+    "  0  passed, or partial",
+    "  1  failed; a partial proof with --fail-on-partial; a bad option or a fault in the setup",
+    "  2  inconclusive or unproven",
+    "  3  --junit was asked for and the XML could not be written",
+  ].join("\n")
+}
+
+// The package's version, from the package.json beside `src/`. That is the same place in a checkout and
+// in an installed package, because the package ships its sources.
+export function version(): string {
+  const info = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown }
+  return typeof info.version === "string" ? info.version : "unknown"
+}
 
 export function parseArgs(args: string[], cwd = process.cwd()): CliOptions {
   const options: CliOptions = { directory: cwd }
@@ -34,6 +71,8 @@ export function parseArgs(args: string[], cwd = process.cwd()): CliOptions {
       if (!path.trim()) throw new Error(`--junit needs a path, got ${JSON.stringify(path)}`)
       options.junit = path
     } else if (arg === "--fail-on-partial") options.failOnPartial = true
+    else if (arg === "--help" || arg === "-h") options.help = true
+    else if (arg === "--version" || arg === "-V") options.version = true
     else throw new Error(`unknown option ${arg}`)
   }
   return options
@@ -50,6 +89,8 @@ export function exitCode(verdict: Verdict, failOnPartial = false): number {
 
 export type ProofOutput = { log: (line: string) => void; error: (line: string) => void }
 
+export const consoleOutput: ProofOutput = { log: (line) => console.log(line), error: (line) => console.error(line) }
+
 const GATE_NOTE = "exit: 1 (partial counts as a failure because --fail-on-partial is set)"
 
 // Ends a proof: writes the card, prints the result lines, exports the JUnit XML when asked, and returns
@@ -57,7 +98,7 @@ const GATE_NOTE = "exit: 1 (partial counts as a failure because --fail-on-partia
 export function finish(
   report: ProofReport,
   options: Pick<CliOptions, "junit" | "failOnPartial">,
-  io: ProofOutput = { log: (line) => console.log(line), error: (line) => console.error(line) },
+  io: ProofOutput = consoleOutput,
 ): number {
   const paths = writeProof(report, report.repo.root)
   io.log(`${report.verdict.toUpperCase()}: ${report.summary}`)
@@ -80,14 +121,32 @@ export function finish(
   return code
 }
 
-if (import.meta.main) {
+// The command. --help and --version are answered before anything is run: no proof, no card. A bad option
+// is one `error:` line and exit 1, as is a fault in the setup; nothing gets a stack trace.
+export async function main(argv: string[] = process.argv.slice(2), io: ProofOutput = consoleOutput): Promise<number> {
+  let options: CliOptions
   try {
-    const options = parseArgs(process.argv.slice(2))
-    const report = await proof(options)
-    process.exit(finish(report, options))
+    options = parseArgs(argv)
   } catch (error) {
-    // A fault in the setup (an argument, a `.proofkitignore` line): said once, without a stack trace.
-    console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
-    process.exit(1)
+    io.error(`error: ${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
+  try {
+    if (options.help) {
+      // One line per call, as `finish` reports: `io` is a line at a time.
+      for (const line of help().split("\n")) io.log(line)
+      return 0
+    }
+    if (options.version) {
+      io.log(version())
+      return 0
+    }
+    return finish(await proof(options), options, io)
+  } catch (error) {
+    // A fault in the setup (a `.proofkitignore` line, a directory that cannot be read): said once.
+    io.error(`error: ${error instanceof Error ? error.message : String(error)}`)
+    return 1
   }
 }
+
+if (import.meta.main) process.exit(await main())

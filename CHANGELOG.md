@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- The command line answers `--help` (`-h`) and `--version` (`-V`) before anything is run. `--help` prints the
+  options with their defaults and the exit codes, `--version` the package's version; both exit 0, and neither
+  runs a proof nor writes a card. An unknown option is still one `error:` line and exit 1, also beside
+  `--help`. The entry is a `main(argv, io)` function now, which is what lets a test drive it.
+
 ## [0.1.7] - 2026-12-19
 
 ### Changed
