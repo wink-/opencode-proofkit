@@ -145,7 +145,8 @@ too. Reruns update the same comment through a hidden marker instead of adding du
 ## Release workflow
 
 Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on pushed `v*`
-tags, and [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1) was released this way:
+tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1) and
+[`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2) were released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
    latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
@@ -271,13 +272,14 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | same with `PROOF_PR_BASE` empty, and with it unset | exit 0; nothing about a pull request base in the log; the default detection is used |
 | same with `PROOF_PR_BASE=release/1.x` and `PROOF_NO_BASE=true`, then with `PROOF_BASE=origin/master` | the explicit input wins: the card's base is `none found` (A/A), respectively `origin/master`; no line about a pull request base |
 | `PROOF_DIRECTORY=<an empty directory, no git>` with `PROOF_PR_BASE=develop` | the warning, then the proof runs: `UNPROVEN`, exit 2 |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.2, tag not checked (the branch check), with `## Unreleased` at the top of `CHANGELOG.md` |
-| `bun run release:check -- --tag v0.1.2` | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.2] heading before tagging v0.1.2` |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: the same Unreleased error, then `tag v0.1.1 does not match package version 0.1.2` |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.3, tag not checked (the branch check) |
+| `bun run release:check -- --tag v0.1.3` | `Release preflight: ok`, tag v0.1.3 |
+| `bun run release:check -- --tag v0.1.2` | failed, exit 1: `tag v0.1.2 does not match package version 0.1.3` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.3` |
 | `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
-| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.2`, `GITHUB_REF_NAME=v0.1.2`) | ok, tag v0.1.2; with `refs/tags/v0.1.1` instead it fails with the tag mismatch |
-| `GITHUB_REF_NAME=v0.1.2 bun run release:check`, nothing else set | ok, tag v0.1.2: a bare ref name still names a tag |
-| on a copy of the checkout with `## Unreleased` removed: `bun src/release-check.ts --root <copy> --tag v0.1.2` | `Release preflight: ok`, tag v0.1.2 |
+| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.3`, `GITHUB_REF_NAME=v0.1.3`) | ok, tag v0.1.3; with `refs/tags/v0.1.2` instead it fails with the tag mismatch |
+| `GITHUB_REF_NAME=v0.1.3 bun run release:check`, nothing else set | ok, tag v0.1.3: a bare ref name still names a tag |
+| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.3] heading before tagging v0.1.3`; then ok, exit 0 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
