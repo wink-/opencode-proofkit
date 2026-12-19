@@ -24,6 +24,9 @@ jobs:
           directory: .
           comment: true
           junit: true   # also writes proof.junit.xml; its path is the `junit` output
+          # Opt-in gate: exit 1 on PARTIAL as well, for repositories where every proof must be complete.
+          # Leave it off while a partial proof (for example no strobe bench) should not fail the pull request.
+          # fail_on_partial: true
           # Optional: force a base ref. Leave empty for origin/HEAD, origin/main, main, master.
           # base: origin/main
 

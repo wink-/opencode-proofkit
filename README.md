@@ -45,8 +45,11 @@ apply to it.
 - **In OpenCode:** type `/proof` in a session. The agent can also call `proofkit_proof`, `proofkit_tear`, and
   `proofkit_strobe` directly.
 - **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]
-  [--junit <path>]`. Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or unproven, 3 when
-  `--junit` was given and the XML could not be written.
+  [--junit <path>] [--fail-on-partial]`. Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or
+  unproven, 3 when `--junit` was given and the XML could not be written.
+- **Strict gate:** with `--fail-on-partial` a `PARTIAL` proof exits 1 instead of 0, for repositories where a
+  proof must be complete. Nothing else changes: the verdict is still `PARTIAL`, the card says so, `proof.json`
+  and any JUnit XML are written first, and `passed`, `failed`, `inconclusive` and `unproven` keep their codes.
 - **JUnit XML:** with `--junit <path>` the same report is also written as JUnit XML, for test reporters and
   dashboards. A relative path is taken from the repository being checked, so the file sits beside `PROOF.md`
   and `proof.json`. The file holds one suite per tear test file and per strobe bench, and nothing else:
@@ -87,6 +90,8 @@ jobs:
           directory: .
           comment: true
           junit: true
+          # Opt-in gate: exit 1 on PARTIAL as well. Leave it off while a partial proof should pass.
+          # fail_on_partial: true
           # base: origin/main   # omit for origin/HEAD, origin/main, main, master detection
       - name: Upload proof card
         if: always()
@@ -103,16 +108,21 @@ jobs:
 Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_base` (default `false`; forces
 `--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`),
 `bun_version` (default `1.4.5`), `comment` (default `false`), `token` (optional; defaults to `github.token`),
-and `junit` (default `false`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`, or
-`unknown`), `exit-code` (0, 1, 2, or 3 when the JUnit export failed), and `junit` (the absolute path of
-`proof.junit.xml` when the `junit` input is true, empty otherwise). The action step exits with the proof CLI
-code; use `if: always()` on later steps that upload artifacts, write a summary, or post a comment. A complete
-caller workflow is in [`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of
-`@main` for reproducible CI.
+`junit` (default `false`), and `fail_on_partial` (default `false`). Outputs: `verdict` (`passed`, `failed`,
+`partial`, `inconclusive`, `unproven`, or `unknown`), `exit-code` (0 passed or partial, 1 failed, 2 inconclusive
+or unproven, 3 when the JUnit export failed; 1 also for partial when `fail_on_partial` is true), and `junit` (the
+absolute path of `proof.junit.xml` when the `junit` input is true, empty otherwise). The action step exits with
+the proof CLI code; use `if: always()` on later steps that upload artifacts, write a summary, or post a comment.
+A complete caller workflow is in [`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag
+instead of `@main` for reproducible CI.
 
 With `junit: true` the action runs the CLI with `--junit proof.junit.xml`, so the file lands beside the card in
 the repository that was checked, and exposes that path as the `junit` output. Upload it with the card, or hand
 the path to a JUnit test reporter.
+
+With `fail_on_partial: true` the action passes `--fail-on-partial`: a `PARTIAL` proof makes the step exit 1 and
+`exit-code` reports 1, while `verdict` stays `partial` and the card is unchanged. The sticky comment runs
+regardless (`if: always()`) and posts the `PARTIAL` card.
 
 When `comment: true`, the action posts or updates one sticky PR comment containing the verdict, headline,
 key stats, workflow-run link, and a short card excerpt. The caller workflow must grant
@@ -228,7 +238,7 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 18 tests, 50/50 runs each (900/900), about 32 s |
+| `bun run test` | 18 tests, 50/50 runs each (900/900), about 40 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
@@ -238,13 +248,17 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `bun run proof --dir <scratch repo> --junit out/proof.junit.xml` on a failing, a passing and a broken tear test | `FAILED`, exit 1; the XML has `<failure>` on the failing test with its message, step and replay command, `<error>` for the file tear could not read, the passing test with counts, and a skipped strobe placeholder; `out/` was created |
 | same with `--junit <a regular file>/proof.junit.xml` | exit 3 and `junit error: could not write …` on stderr; card and verdict unchanged |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=<scratch repo>` and `PROOF_JUNIT=true`, run from another directory | exit 1 (`FAILED`); outputs `verdict=failed`, `exit-code=1`, `junit=<scratch repo>/proof.junit.xml` beside the card. With `PROOF_JUNIT=false`: `junit=` empty |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.2, tag not checked (the branch check) |
-| `bun run release:check -- --tag v0.1.2` | `Release preflight: ok`, tag v0.1.2 |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.2` |
+| `bun run proof --dir spikes/repos/camelcase --fail-on-partial` | `PARTIAL`, exit 1, and the line `exit: 1 (partial counts as a failure because --fail-on-partial is set)`; the card says `PARTIAL`. Without the flag: exit 0 |
+| `bun run proof --dir spikes/repos/strobe-init --fail-on-partial` | `PASSED`, exit 0: the gate leaves a passed proof alone. With both checks skipped (`UNPROVEN`), the flag on: exit 2 |
+| `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` and `PROOF_FAIL_ON_PARTIAL=true` | exit 1; outputs `verdict=partial`, `exit-code=1`, `junit=`; the card is written and says `PARTIAL`. With `PROOF_FAIL_ON_PARTIAL=false`: exit 0, `exit-code=0`. With `PROOF_JUNIT=true` as well: `junit=<repo>/proof.junit.xml`, the XML written (2 tests, 1 skipped) before the exit |
+| `bash scripts/action-proof.sh` with `PROOF_FAIL_ON_PARTIAL=maybe` | exit 2, `invalid boolean input 'maybe' (use true or false)`, no outputs written |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.2, tag not checked (the branch check), with `## Unreleased` at the top of `CHANGELOG.md` |
+| `bun run release:check -- --tag v0.1.2` | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.2] heading before tagging v0.1.2` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: the same Unreleased error, then `tag v0.1.1 does not match package version 0.1.2` |
 | `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
 | same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.2`, `GITHUB_REF_NAME=v0.1.2`) | ok, tag v0.1.2; with `refs/tags/v0.1.1` instead it fails with the tag mismatch |
 | `GITHUB_REF_NAME=v0.1.2 bun run release:check`, nothing else set | ok, tag v0.1.2: a bare ref name still names a tag |
-| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.2] heading before tagging v0.1.2`; then ok, exit 0 |
+| on a copy of the checkout with `## Unreleased` removed: `bun src/release-check.ts --root <copy> --tag v0.1.2` | `Release preflight: ok`, tag v0.1.2 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -333,6 +347,12 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 - **Writing tear tests:** `expect(...).toEqual(...)` exists; `.toBe` does not. tear compares `-0` and `0` as
   different values. Four first-draft properties here failed on correct code because they were assumptions, not
   the library's contract.
+- **GitHub Actions did not show `proof.junit.xml` as a native test-results view in our probe.** On 2026-12-19
+  the self-proof workflow uploaded the file as its own artifact, under two `.xml` artifact names; the run page
+  listed them only as artifacts and the pull request's checks showed only the `Proof` and `CI` checks. That was
+  a signed-out view of a public repository and says nothing about other views. The XML is in the `proof-card`
+  artifact for third-party or custom reporters; the action's `junit` output is its path, and no marketplace
+  reporter is bundled.
 
 ## Layout
 

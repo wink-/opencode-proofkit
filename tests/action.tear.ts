@@ -23,12 +23,22 @@ writeFileSync(
     "if [ -n \"$FAKE_BUN_VERDICT\" ]; then printf '%s\\n' \"$FAKE_BUN_VERDICT: fake proof summary\"; fi",
     "printf '%s\\n' 'card: fake'",
     "junit=",
+    "gate=0",
+    "for arg in \"$@\"; do if [ \"$arg\" = --fail-on-partial ]; then gate=1; fi; done",
     "while [ $# -gt 0 ]; do if [ \"$1\" = --junit ]; then junit=$2; fi; shift; done",
     "if [ -n \"$junit\" ]; then",
     "  if [ \"${FAKE_BUN_JUNIT_FAIL:-}\" = 1 ]; then printf '%s\\n' \"junit error: could not write $junit\" >&2",
     "  else printf 'junit: %s\\n' \"/fake/$junit\"; fi",
     "fi",
-    "exit \"${FAKE_BUN_EXIT:-0}\"",
+    // The real CLI's exit codes: 0 passed or partial, 1 failed, 2 inconclusive or unproven, and 1 for
+    // partial when --fail-on-partial is given. A scenario can still force a code with FAKE_BUN_EXIT.
+    "code=${FAKE_BUN_EXIT-}",
+    "if [ -z \"$code\" ]; then",
+    "  code=0",
+    "  case \"$FAKE_BUN_VERDICT\" in FAILED) code=1 ;; INCONCLUSIVE|UNPROVEN) code=2 ;; esac",
+    "  if [ \"$code\" = 0 ] && [ \"$gate\" = 1 ] && [ \"$FAKE_BUN_VERDICT\" = PARTIAL ]; then code=1; fi",
+    "fi",
+    "exit \"$code\"",
     "",
   ].join("\n"),
 )
@@ -74,6 +84,7 @@ const scenarios: Scenario[] = [
       PROOF_SKIP_TEAR: "true",
       PROOF_SKIP_STROBE: "TRUE",
       PROOF_JUNIT: "true",
+      PROOF_FAIL_ON_PARTIAL: "true",
     },
     expectedArgs: [
       cli,
@@ -87,10 +98,12 @@ const scenarios: Scenario[] = [
       "--skip-strobe",
       "--junit",
       "proof.junit.xml",
+      "--fail-on-partial",
     ],
-    expectedCode: 0,
+    // The gate is on and the fake proof is partial, so the effective code is 1.
+    expectedCode: 1,
     expectedVerdict: "partial",
-    expectedOutputs: outputs("partial", 0, "/fake/proof.junit.xml"),
+    expectedOutputs: outputs("partial", 1, "/fake/proof.junit.xml"),
   },
   {
     name: "no-base-wins",
@@ -134,8 +147,41 @@ const scenarios: Scenario[] = [
     expectedOutputs: outputs("partial", 3),
   },
   {
+    // The gate is on and the proof is partial: the CLI exits 1 and the verdict stays partial.
+    name: "fail-on-partial",
+    env: { PROOF_FAIL_ON_PARTIAL: "true" },
+    expectedArgs: [cli, "--dir", ".", "--fail-on-partial"],
+    expectedCode: 1,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 1),
+  },
+  {
+    name: "passed-with-fail-on-partial",
+    env: { PROOF_FAIL_ON_PARTIAL: "TRUE", FAKE_BUN_VERDICT: "PASSED" },
+    expectedArgs: [cli, "--dir", ".", "--fail-on-partial"],
+    expectedCode: 0,
+    expectedVerdict: "passed",
+    expectedOutputs: outputs("passed", 0),
+  },
+  {
+    name: "failed-with-fail-on-partial",
+    env: { PROOF_FAIL_ON_PARTIAL: "true", FAKE_BUN_VERDICT: "FAILED" },
+    expectedArgs: [cli, "--dir", ".", "--fail-on-partial"],
+    expectedCode: 1,
+    expectedVerdict: "failed",
+    expectedOutputs: outputs("failed", 1),
+  },
+  {
     name: "invalid-boolean",
     env: { PROOF_SKIP_TEAR: "maybe" },
+    expectedArgs: [],
+    expectedCode: 2,
+    expectedVerdict: "",
+    expectedOutputs: "",
+  },
+  {
+    name: "invalid-fail-on-partial-boolean",
+    env: { PROOF_FAIL_ON_PARTIAL: "maybe" },
     expectedArgs: [],
     expectedCode: 2,
     expectedVerdict: "",
@@ -190,6 +236,10 @@ type Reply =
       exampleUploadsJunit: boolean
       selfProofJunit: boolean
       selfProofUploadsJunit: boolean
+      proofStepFailOnPartial: string
+      exampleDocumentsGate: boolean
+      exampleGateOff: boolean
+      selfProofGateOff: boolean
     }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -234,6 +284,11 @@ const actionHost = host<App, Action, Reply, Snap>({
         exampleUploadsJunit: example.includes("proof.junit.xml"),
         selfProofJunit: selfProof.includes("junit: true"),
         selfProofUploadsJunit: selfProof.includes("proof.junit.xml"),
+        proofStepFailOnPartial: String((proof?.env as Record<string, string> | undefined)?.PROOF_FAIL_ON_PARTIAL ?? ""),
+        // Documented in a comment, but no uncommented `fail_on_partial:` setting: the gate stays opt-in.
+        exampleDocumentsGate: /#[^\n]*fail_on_partial:/.test(example),
+        exampleGateOff: !/^\s*fail_on_partial:/m.test(example),
+        selfProofGateOff: !/^\s*fail_on_partial:/m.test(selfProof),
       }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Run.name)!
@@ -271,8 +326,8 @@ const actionHost = host<App, Action, Reply, Snap>({
 
 export default test<Action, { calls: number }, { action: typeof actionHost }>({
   id: "proofkit-github-action",
-  description: "The composite action manifest, proof invocation script, argument mapping, outputs, and exit code are correct",
-  maxSteps: 10,
+  description: "The composite action manifest, proof invocation script, argument mapping, outputs, effective exit code, and opt-in gates are correct",
+  maxSteps: 14,
   hosts: { action: actionHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -293,6 +348,7 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
           "bun_version",
           "comment",
           "directory",
+          "fail_on_partial",
           "junit",
           "no_base",
           "runs",
@@ -310,6 +366,7 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.inputDefaults["comment"], "comment default").toEqual("false")
         expect(reply.inputDefaults["token"], "token default").toEqual("")
         expect(reply.inputDefaults["junit"], "junit default").toEqual("false")
+        expect(reply.inputDefaults["fail_on_partial"], "fail_on_partial default").toEqual("false")
         expect(reply.outputs, "action outputs").toEqual(["exit-code", "junit", "verdict"])
         expect(reply.outputValues, "action output values").toEqual([
           "${{ steps.proof.outputs.verdict }}",
@@ -320,6 +377,12 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.installCommand, "install command").toEqual("bun install --frozen-lockfile")
         expect(reply.runStepId, "proof step id").toEqual("proof")
         expect(reply.proofStepJunit, "proof step receives the junit input").toEqual("${{ inputs.junit }}")
+        expect(reply.proofStepFailOnPartial, "proof step receives the fail_on_partial input").toEqual(
+          "${{ inputs.fail_on_partial }}",
+        )
+        expect(reply.exampleDocumentsGate, "example documents the partial gate").toEqual(true)
+        expect(reply.exampleGateOff, "example leaves the partial gate off").toEqual(true)
+        expect(reply.selfProofGateOff, "self-proof leaves the partial gate off").toEqual(true)
         expect(reply.commentStepId, "comment step id").toEqual("comment")
         expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
         expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
@@ -345,7 +408,7 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)
         expect(reply.code, `${reply.name}: exit code`).toEqual(scenario.expectedCode)
         expect(reply.outputs, `${reply.name}: outputs`).toEqual(scenario.expectedOutputs)
-        if (scenario.name === "invalid-boolean") {
+        if (scenario.name.startsWith("invalid-")) {
           expect(reply.stderr.includes("invalid boolean input 'maybe'"), `${reply.name}: error message`).toEqual(true)
         }
         if (scenario.name === "junit-write-failed") {
