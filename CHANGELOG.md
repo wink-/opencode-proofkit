@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.1.4] - 2026-12-19
 
 ### Fixed
 
@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
   appearing at all. Now the lookup needs the token's own login, or, for the Actions token and GitHub App
   installation tokens, which cannot read their login, a bot-written comment, newest first. It skips a
   comment GitHub refuses or that has vanished, and posts a new comment only when there is none of its own.
+  Comments that earlier runs already duplicated are left as they are: one is updated, none is deleted.
 - Sticky PR comment: text from the repository could leave its place. A line of `~~~` in a failure message or
   in tool output closed the card excerpt, and a bench file name with a pipe, a backtick or link syntax broke
   the results table. The excerpt now sits in a fence one character longer than any run of tildes in it, with
@@ -23,6 +24,9 @@ All notable changes to this project are documented here. The format follows
   that verdict. A `proof.json` that is merely in the checkout is no longer spoken for, a pull request number
   that is not a number stops before any request, and an unexpected error in the comment step no longer fails
   the job.
+- Action script: a branch name may carry a literal `%0A`, which GitHub decoded into a line break inside the
+  warning about a missing pull request base. The script now writes every percent sign as `%25` in its two
+  workflow-command messages, the missing-base warning and the invalid-boolean error.
 
 ## [0.1.3] - 2026-12-19
 
@@ -128,6 +132,7 @@ All notable changes to this project are documented here. The format follows
   `/proof` and `proofkit_tear`; GitHub Action manifest and invocation-shell tests.
 - See the Linux verification table in `README.md` for exact commands and results.
 
+[0.1.4]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4
 [0.1.3]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3
 [0.1.2]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2
 [0.1.1]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1
