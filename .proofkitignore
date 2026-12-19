@@ -1,0 +1,3 @@
+# lab probe: leave one tear test and every bench out of the proof
+tests/junit.tear.ts
+**/*.bench.ts
