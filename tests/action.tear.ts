@@ -245,6 +245,16 @@ const scenarios: Scenario[] = [
     expectedOutputs: outputs("partial", 0),
   },
   {
+    // A branch name may hold a literal %0A: it must reach the warning as text, not as a line break.
+    name: "pr-base-unresolvable-percent",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "release/9%0A9" },
+    expectedArgs: [cli, "--dir", REPO],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
     // No pull request (the variable is empty on other events): nothing changes.
     name: "pr-base-empty",
     checkout: "git",
@@ -317,6 +327,7 @@ type Reply =
       commentStepIf: string
       commentStepRun: string
       commentToken: string
+      commentStepVerdict: string
       proofStepJunit: string
       exampleJunit: boolean
       exampleUploadsJunit: boolean
@@ -367,6 +378,7 @@ const actionHost = host<App, Action, Reply, Snap>({
         commentStepIf: String(comment?.if ?? ""),
         commentStepRun: String(comment?.run ?? ""),
         commentToken: String((comment?.env as Record<string, string> | undefined)?.GH_TOKEN ?? ""),
+        commentStepVerdict: String((comment?.env as Record<string, string> | undefined)?.PROOF_VERDICT ?? ""),
         proofStepJunit: String((proof?.env as Record<string, string> | undefined)?.PROOF_JUNIT ?? ""),
         exampleJunit: example.includes("junit: true"),
         exampleUploadsJunit: example.includes("proof.junit.xml"),
@@ -421,7 +433,7 @@ const actionHost = host<App, Action, Reply, Snap>({
 export default test<Action, { calls: number }, { action: typeof actionHost }>({
   id: "proofkit-github-action",
   description: "The composite action manifest, proof invocation script, argument mapping, base precedence, outputs, effective exit code, and opt-in gates are correct",
-  maxSteps: 21,
+  maxSteps: 22,
   hosts: { action: actionHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -483,6 +495,7 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
         expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
         expect(reply.commentToken.includes("inputs.token || github.token"), "comment token fallback").toEqual(true)
+        expect(reply.commentStepVerdict, "comment step receives the proof step's verdict").toEqual("${{ steps.proof.outputs.verdict }}")
         expect(reply.exampleHasUses, "example uses the action").toEqual(true)
         expect(reply.exampleUploads, "example uploads the card").toEqual(true)
         expect(reply.exampleAlways, "example uploads on failure").toEqual(true)
@@ -529,6 +542,12 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         if (scenario.name === "pr-base-unresolvable" || scenario.name === "pr-base-outside-git") {
           expect(warned, `${reply.name}: the missing base is announced as a warning`).toEqual(true)
           expect(reply.stdout.includes(missing), `${reply.name}: the warning names the ref`).toEqual(true)
+          expect(said, `${reply.name}: the base is not claimed as used`).toEqual(false)
+        }
+        if (scenario.name === "pr-base-unresolvable-percent") {
+          // The literal %0A goes out as %250A: GitHub shows "%0A" instead of decoding a line break.
+          expect(reply.stdout.includes("'origin/release/9%250A9' is not in this checkout"), `${reply.name}: the percent sign is escaped`).toEqual(true)
+          expect(reply.stdout.includes("'origin/release/9%0A9'"), `${reply.name}: nothing left to decode`).toEqual(false)
           expect(said, `${reply.name}: the base is not claimed as used`).toEqual(false)
         }
         if (scenario.name === "pr-base-empty" || scenario.name === "no-base-beats-pr-base" || scenario.name === "base-beats-pr-base") {

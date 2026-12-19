@@ -4,24 +4,40 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
+import { commentBody, excerpt, type Excerpt } from "../src/action-comment"
+import type { ProofReport } from "../src/proof"
 
 const root = mkdtempSync(join(tmpdir(), "proofkit-comment-"))
 process.once("exit", () => rmSync(root, { recursive: true, force: true }))
 const bin = join(root, "bin")
 mkdirSync(bin, { recursive: true })
 const fakeGh = join(bin, "gh")
+// A stand-in for the GitHub CLI: `gh api user` answers with FAKE_GH_LOGIN (or refuses), the comment
+// listing answers with FAKE_GH_COMMENTS (id, login, type per line), and every write is recorded in
+// FAKE_GH_CALLS as "<METHOD> <id or comments>". Writes can be refused (403) or made to vanish (404).
 writeFileSync(
   fakeGh,
   [
     "#!/usr/bin/env bash",
     "set -eu",
-    'if [ "${FAKE_GH_DENY:-}" = "1" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
-    'if [[ " $* " == *" --paginate "* ]]; then',
-    '  [ -n "${FAKE_GH_COMMENT_ID:-}" ] && echo "$FAKE_GH_COMMENT_ID"',
+    'if [ "${FAKE_GH_DENY:-}" = 1 ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
+    'if [ "$1" = api ] && [ "$2" = user ]; then',
+    '  if [ -z "${FAKE_GH_LOGIN:-}" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
+    '  printf \'%s\\n\' "$FAKE_GH_LOGIN"',
     "  exit 0",
     "fi",
-    'printf "%s\\n" "$*" > "$FAKE_GH_CALLS"',
+    'if [[ " $* " == *" --paginate "* ]]; then',
+    '  [ -n "${FAKE_GH_COMMENTS:-}" ] && printf \'%s\\n\' "$FAKE_GH_COMMENTS"',
+    "  exit 0",
+    "fi",
     'for arg in "$@"; do case "$arg" in body=@*) cp "${arg#body=@}" "$FAKE_GH_BODY" ;; esac; done',
+    'printf \'%s\\n\' "$3 ${4##*/}" >> "$FAKE_GH_CALLS"',
+    'for id in ${FAKE_GH_FORBIDDEN:-}; do',
+    '  if [ "$4" = "repos/owner/repo/issues/comments/$id" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
+    "done",
+    'for id in ${FAKE_GH_GONE:-}; do',
+    '  if [ "$4" = "repos/owner/repo/issues/comments/$id" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi',
+    "done",
     'echo "{\\"id\\":123}"',
     "",
   ].join("\n"),
@@ -29,7 +45,7 @@ writeFileSync(
 chmodSync(fakeGh, 0o755)
 const script = fileURLToPath(new URL("../src/action-comment.ts", import.meta.url))
 
-const report = {
+const report: ProofReport = {
   schema: 1,
   generatedAt: "2026-12-19T00:00:00.000Z",
   repo: { root: "/repo", name: "repo", branch: "main", commit: "abc1234567", dirty: false, base: "origin/main" },
@@ -43,14 +59,27 @@ const report = {
   summary: "Some checks passed; the others were not assessed.",
 }
 const card = ["# Proof card", "", "**PARTIAL.** Some checks passed; the others were not assessed.", "", "CARD-EXCERPT-MARKER", ""].join("\n")
+const BOT = "github-actions[bot]"
 
 type Scenario = {
   name: string
   env?: Record<string, string>
-  commentId?: string
+  // What proof.json holds instead of the report.
+  json?: string
+  // Marker comments already on the pull request: id, login, type per line, oldest first.
+  comments?: string
+  // What `gh api user` answers; empty when the token cannot read its own login (a GitHub App installation token).
+  login?: string
+  // Comment ids GitHub refuses to let this identity edit, and ids that no longer exist.
+  forbidden?: string
+  gone?: string
+  // GitHub refuses every write.
   deny?: boolean
+  // The reason the helper must give, writing nothing.
   skip?: string
-  method?: "POST" | "PATCH"
+  // The writes it must attempt, in order, and how the last one ends.
+  calls?: string[]
+  result?: "posted" | "updated"
 }
 
 const scenarios: Scenario[] = [
@@ -59,68 +88,149 @@ const scenarios: Scenario[] = [
   { name: "no-token", env: { GH_TOKEN: "", GITHUB_TOKEN: "" }, skip: "no GitHub token" },
   { name: "missing-proof", skip: "proof.json not found" },
   { name: "permission-denied", deny: true, skip: "permission denied" },
-  { name: "create", method: "POST" },
-  { name: "update", commentId: "123", method: "PATCH" },
+  // Only this run's report is spoken for.
+  { name: "no-step-verdict", env: { PROOF_VERDICT: "" }, skip: "the proof step reported no verdict" },
+  { name: "unknown-step-verdict", env: { PROOF_VERDICT: "unknown" }, skip: "the proof step reported no verdict" },
+  { name: "foreign-report", env: { PROOF_VERDICT: "passed" }, skip: "not this run's report" },
+  { name: "not-a-report", json: '{"verdict":"partial"}', skip: "is not a proof report" },
+  { name: "bad-pr-number", env: { PR_NUMBER: "1/comments" }, skip: "is not a number" },
+  // Who wrote the marker comment is what counts, not the marker.
+  { name: "create", calls: ["POST comments"], result: "posted" },
+  { name: "update-own", comments: `123\t${BOT}\tBot`, calls: ["PATCH 123"], result: "updated" },
+  { name: "foreign-only", comments: "111\teve\tUser", calls: ["POST comments"], result: "posted" },
+  { name: "foreign-then-own", comments: `111\teve\tUser\n222\t${BOT}\tBot`, calls: ["PATCH 222"], result: "updated" },
+  { name: "own-then-foreign", comments: `111\t${BOT}\tBot\n222\teve\tUser`, calls: ["PATCH 111"], result: "updated" },
+  { name: "two-own", comments: `111\t${BOT}\tBot\n222\t${BOT}\tBot`, calls: ["PATCH 111"], result: "updated" },
+  // A custom token acts as its own login; the Actions bot's comment is not its own.
+  { name: "custom-login", login: "alice", comments: `111\t${BOT}\tBot\n222\talice\tUser`, calls: ["PATCH 222"], result: "updated" },
+  { name: "custom-login-foreign-bot-only", login: "alice", comments: `111\t${BOT}\tBot`, calls: ["POST comments"], result: "posted" },
+  // A GitHub App installation token cannot read its login: bot-written marker comments are tried newest first.
+  {
+    name: "app-token-newest-bot",
+    login: "",
+    comments: "111\tother-app[bot]\tBot\n222\tmy-app[bot]\tBot",
+    forbidden: "111",
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
+  {
+    name: "app-token-foreign-bot-only",
+    login: "",
+    comments: "111\tother-app[bot]\tBot",
+    forbidden: "111",
+    calls: ["PATCH 111", "POST comments"],
+    result: "posted",
+  },
+  // A comment that was ours and is gone must not keep a new one from being posted.
+  { name: "own-comment-gone", comments: `123\t${BOT}\tBot`, gone: "123", calls: ["PATCH 123", "POST comments"], result: "posted" },
 ]
 
-type Action = { Run: { name: string } }
-type Reply = {
-  name: string
-  code: number | null
-  stdout: string
-  stderr: string
-  calls: string
-  body: string
-}
+// A report with bench results: `status` is the folded status of the whole performance check.
+const withBenches = (files: ProofReport["strobe"]["files"]): ProofReport => ({
+  ...report,
+  strobe: { status: "pass", configured: true, skipped: false, files },
+})
+// A bench status outside proofkit's vocabulary, as a tampered report could carry.
+const notAStatus = "<img src=x>" as ProofReport["strobe"]["files"][number]["status"]
+
+// What the comment must hold, whatever the repository put in the card or named its files.
+const bodyScenarios: { name: string; report?: ProofReport; card?: string; url?: string }[] = [
+  {
+    name: "tilde-fence",
+    card: ["# Proof card", "", "~~~", "after the fake close", "~~~~~~~", "```", "end"].join("\n"),
+  },
+  {
+    name: "html-mentions",
+    card: [
+      "# Proof card",
+      "",
+      "<script>alert(1)</script>",
+      "@everyone @owner please look",
+      "[click](https://evil.example/x)",
+      '<img src="x" onerror="alert(1)">',
+      "<!-- proofkit:proof-card -->",
+      "end",
+    ].join("\n"),
+  },
+  {
+    name: "long-content",
+    card: ["# Proof card", "", "x".repeat(5000), ...Array.from({ length: 200 }, (_, index) => `line ${index} ${"y".repeat(60)}`)].join("\n"),
+  },
+  {
+    name: "hostile-bench-paths",
+    report: withBenches([
+      { file: "perf/`x`|@someone.bench.ts", mode: "compare", status: "same", warned: false, primaries: [], warnings: [], report: "", ms: 1 },
+      { file: "perf/[x](https:/evil.example).bench.ts", mode: "compare", status: notAStatus, warned: true, primaries: [], warnings: [], report: "", ms: 1 },
+    ]),
+  },
+  { name: "odd-run-url", url: "https://github.com/x)y](https://evil.example" },
+]
+
+type Action = { Run: { name: string } } | { Body: { name: string } }
+type Reply =
+  | { kind: "run"; name: string; code: number | null; stdout: string; stderr: string; calls: string[]; body: string }
+  | { kind: "body"; name: string; body: string; excerpt: Excerpt }
 type App = { replies: Reply[] }
 type Snap = { count: number }
 
 const commentHost = host<App, Action, Reply, Snap>({
   open: () => ({ replies: [] }),
   act(app, action) {
-    const scenario = scenarios.find((item) => item.name === action.Run.name)!
-    const caseRoot = mkdtempSync(join(root, "case-"))
-    const proofDir = join(caseRoot, "proof")
-    mkdirSync(proofDir, { recursive: true })
-    const emptyDir = join(caseRoot, "empty")
-    mkdirSync(emptyDir, { recursive: true })
-    writeFileSync(join(proofDir, "proof.json"), JSON.stringify(report))
-    writeFileSync(join(proofDir, "PROOF.md"), card)
-    writeFileSync(join(proofDir, "run.log"), "RAW-LOG-SECRET\n")
-    const calls = join(caseRoot, "calls.txt")
-    const body = join(caseRoot, "body.md")
-    // Same hygiene as tests/action.tear.ts: the self-proof runs with the action's variables in the
-    // environment, so the helper only sees this scenario's inputs.
-    const cleanEnv = (): NodeJS.ProcessEnv =>
-      Object.fromEntries(
-        Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_GH_|GH_TOKEN$|GITHUB_(TOKEN|EVENT_NAME|REPOSITORY)$|PR_NUMBER$|RUN_URL$)/.test(key)),
-      )
-    const result = spawnSync(process.execPath, [script], {
-      encoding: "utf8",
-      env: {
-        ...cleanEnv(),
-        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-        PROOF_COMMENT: "true",
-        PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,
-        GH_TOKEN: "test-token",
-        GITHUB_EVENT_NAME: "pull_request",
-        PR_NUMBER: "1",
-        GITHUB_REPOSITORY: "owner/repo",
-        RUN_URL: "https://github.com/owner/repo/actions/runs/1",
-        FAKE_GH_CALLS: calls,
-        FAKE_GH_BODY: body,
-        FAKE_GH_COMMENT_ID: scenario.commentId ?? "",
-        FAKE_GH_DENY: scenario.deny ? "1" : "",
-        ...(scenario.env ?? {}),
-      },
-    })
-    const reply: Reply = {
-      name: scenario.name,
-      code: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-      calls: existsSync(calls) ? readFileSync(calls, "utf8") : "",
-      body: existsSync(body) ? readFileSync(body, "utf8") : "",
+    let reply: Reply
+    if ("Body" in action) {
+      const scenario = bodyScenarios.find((item) => item.name === action.Body.name)!
+      const proof = scenario.report ?? report
+      reply = { kind: "body", name: scenario.name, body: commentBody(proof, scenario.card ?? card, scenario.url ?? ""), excerpt: excerpt(scenario.card ?? card) }
+    } else {
+      const scenario = scenarios.find((item) => item.name === action.Run.name)!
+      const caseRoot = mkdtempSync(join(root, "case-"))
+      const proofDir = join(caseRoot, "proof")
+      mkdirSync(proofDir, { recursive: true })
+      const emptyDir = join(caseRoot, "empty")
+      mkdirSync(emptyDir, { recursive: true })
+      writeFileSync(join(proofDir, "proof.json"), scenario.json ?? JSON.stringify(report))
+      writeFileSync(join(proofDir, "PROOF.md"), card)
+      writeFileSync(join(proofDir, "run.log"), "RAW-LOG-SECRET\n")
+      const calls = join(caseRoot, "calls.txt")
+      const body = join(caseRoot, "body.md")
+      // Same hygiene as tests/action.tear.ts: the self-proof runs with the action's variables in the
+      // environment, so the helper only sees this scenario's inputs.
+      const cleanEnv = (): NodeJS.ProcessEnv =>
+        Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_GH_|GH_TOKEN$|GITHUB_(TOKEN|EVENT_NAME|REPOSITORY)$|PR_NUMBER$|RUN_URL$)/.test(key)),
+        )
+      const result = spawnSync(process.execPath, [script], {
+        encoding: "utf8",
+        env: {
+          ...cleanEnv(),
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          PROOF_COMMENT: "true",
+          PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,
+          PROOF_VERDICT: "partial",
+          GH_TOKEN: "test-token",
+          GITHUB_EVENT_NAME: "pull_request",
+          PR_NUMBER: "1",
+          GITHUB_REPOSITORY: "owner/repo",
+          RUN_URL: "https://github.com/owner/repo/actions/runs/1",
+          FAKE_GH_LOGIN: scenario.login === undefined ? BOT : scenario.login,
+          FAKE_GH_COMMENTS: scenario.comments ?? "",
+          FAKE_GH_FORBIDDEN: scenario.forbidden ?? "",
+          FAKE_GH_GONE: scenario.gone ?? "",
+          FAKE_GH_DENY: scenario.deny ? "1" : "",
+          FAKE_GH_CALLS: calls,
+          FAKE_GH_BODY: body,
+          ...(scenario.env ?? {}),
+        },
+      })
+      reply = {
+        kind: "run",
+        name: scenario.name,
+        code: result.status,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
+        body: existsSync(body) ? readFileSync(body, "utf8") : "",
+      }
     }
     app.replies.push(reply)
     return reply
@@ -128,35 +238,100 @@ const commentHost = host<App, Action, Reply, Snap>({
   observe: (app) => ({ count: app.replies.length }),
 })
 
+// Where the excerpt sits: the opening fence, the line that closes it, and what is between and after.
+function fenceParts(body: string) {
+  const lines = body.split("\n")
+  const open = lines.findIndex((line) => /^~+markdown$/.test(line))
+  const width = lines[open].length - "markdown".length
+  const close = lines.findIndex((line, index) => index > open && new RegExp(`^~{${width},}\\s*$`).test(line))
+  return { lines, open, width, close, inside: lines.slice(open + 1, close), after: lines.slice(close + 1), outside: [...lines.slice(0, open + 1), ...lines.slice(close + 1)] }
+}
+
+const CARD_CHECKS: [string, string][] = [
+  ["hidden marker", "<!-- proofkit:proof-card -->\n"],
+  ["verdict heading", "## Proofkit: PARTIAL"],
+  ["summary", "Some checks passed; the others were not assessed."],
+  ["tear stats", "48/50 runs passed"],
+  ["run link", "[Workflow run](https://github.com/owner/repo/actions/runs/1)"],
+  ["card excerpt", "CARD-EXCERPT-MARKER"],
+]
+
 export default test<Action, { calls: number }, { comment: typeof commentHost }>({
   id: "proofkit-pr-comment",
-  description: "The PR comment helper skips safely, posts once, updates by hidden marker, and includes only card data",
-  maxSteps: 10,
+  description:
+    "The PR comment helper skips safely, posts or updates exactly one comment of its own identity, and keeps text from the repository inside its code span or fence",
+  maxSteps: 26,
   hosts: { comment: commentHost },
   state: () => ({ calls: 0 }),
-  choices: () => scenarios.map((scenario) => choice<Action>({ Run: { name: scenario.name } })),
+  choices: () => [
+    ...scenarios.map((scenario) => choice<Action>({ Run: { name: scenario.name } })),
+    ...bodyScenarios.map((scenario) => choice<Action>({ Body: { name: scenario.name } })),
+  ],
   act(w, action) {
     w.state.calls += 1
     w.hosts.comment.send(action)
   },
   check(w) {
     w.apps.comment.replies.forEach((reply) => {
+      if (reply.kind === "body") return checkBody(reply.name, reply.body, reply.excerpt)
       const scenario = scenarios.find((item) => item.name === reply.name)!
       expect(reply.code, `${reply.name}: exit code`).toEqual(0)
       if (scenario.skip) {
-        expect(reply.calls, `${reply.name}: no comment API write`).toEqual("")
+        expect(reply.calls, `${reply.name}: no comment API write`).toEqual([])
         expect(reply.stdout.includes(scenario.skip), `${reply.name}: skip reason`).toEqual(true)
-      } else {
-        expect(reply.calls.includes(`--method ${scenario.method}`), `${reply.name}: comment method`).toEqual(true)
-        expect(reply.body.startsWith("<!-- proofkit:proof-card -->"), `${reply.name}: hidden marker`).toEqual(true)
-        expect(reply.body.includes("## Proofkit: PARTIAL"), `${reply.name}: verdict heading`).toEqual(true)
-        expect(reply.body.includes("Some checks passed; the others were not assessed."), `${reply.name}: summary`).toEqual(true)
-        expect(reply.body.includes("48/50 runs passed"), `${reply.name}: tear stats`).toEqual(true)
-        expect(reply.body.includes("https://github.com/owner/repo/actions/runs/1"), `${reply.name}: run link`).toEqual(true)
-        expect(reply.body.includes("CARD-EXCERPT-MARKER"), `${reply.name}: card excerpt`).toEqual(true)
-        expect(reply.body.includes("RAW-LOG-SECRET"), `${reply.name}: raw logs excluded`).toEqual(false)
-        expect(reply.stdout.includes(`proof comment ${scenario.method === "PATCH" ? "updated" : "posted"}`), `${reply.name}: result`).toEqual(true)
+        return
       }
+      expect(reply.calls, `${reply.name}: writes in order`).toEqual(scenario.calls ?? [])
+      expect(reply.stdout.includes(`proof comment ${scenario.result}`), `${reply.name}: result`).toEqual(true)
+      expect(reply.stdout.includes("matched by bot author"), `${reply.name}: says when the match was not exact`).toEqual(
+        scenario.result === "updated" && scenario.login === "",
+      )
+      for (const [label, needle] of CARD_CHECKS) expect(reply.body.includes(needle), `${reply.name}: ${label}`).toEqual(true)
+      expect(reply.body.includes("RAW-LOG-SECRET"), `${reply.name}: raw logs excluded`).toEqual(false)
     })
   },
 })
+
+function checkBody(name: string, body: string, part: Excerpt): void {
+  const parts = fenceParts(body)
+  expect(parts.open > 0 && parts.close > parts.open, `${name}: the excerpt has a fence that closes`).toEqual(true)
+  expect(parts.inside.join("\n"), `${name}: the whole excerpt is inside the fence`).toEqual(part.text)
+  expect(body.startsWith("<!-- proofkit:proof-card -->\n\n## Proofkit: PARTIAL\n"), `${name}: marker and heading`).toEqual(true)
+  if (name === "tilde-fence") {
+    expect(parts.width, `${name}: fence longer than the longest run of tildes`).toEqual(8)
+    expect(parts.inside.includes("~~~") && parts.inside.includes("~~~~~~~"), `${name}: fake fences are literal lines`).toEqual(true)
+    expect(parts.after.join("\n"), `${name}: nothing after the closing fence but the details end`).toEqual("</details>\n")
+    expect(part.truncated, `${name}: short card is not cut`).toEqual(false)
+  }
+  if (name === "html-mentions") {
+    expect(parts.outside.join("\n").includes("<script"), `${name}: no script tag outside`).toEqual(false)
+    expect(parts.outside.join("\n").includes("@everyone"), `${name}: no mention outside`).toEqual(false)
+    expect(parts.outside.join("\n").includes("](https://evil.example"), `${name}: no link outside`).toEqual(false)
+    expect(parts.outside.join("\n").includes("<img"), `${name}: no image outside`).toEqual(false)
+    expect(parts.outside.filter((line) => line.includes("<!-- proofkit:proof-card -->")).length, `${name}: one marker`).toEqual(1)
+    expect(parts.inside.join("\n").includes("<script>alert(1)</script>"), `${name}: the script tag is shown as text`).toEqual(true)
+    expect(parts.after.join("\n"), `${name}: nothing after the closing fence but the details end`).toEqual("</details>\n")
+  }
+  if (name === "long-content") {
+    expect(part.truncated, `${name}: the card is cut`).toEqual(true)
+    expect(part.shown, `${name}: at most sixty lines`).toEqual(60)
+    expect(part.total, `${name}: the whole card is counted`).toEqual(203)
+    expect(parts.inside.every((line) => line.length <= 502), `${name}: long lines are cut`).toEqual(true)
+    expect(parts.inside.some((line) => line === `${"x".repeat(500)} …`), `${name}: the long line ends with an ellipsis`).toEqual(true)
+    expect(parts.after.join("\n"), `${name}: a note says what was cut`).toEqual("\n_First 60 of 203 lines; the whole card is in the `proof-card` artifact._\n</details>\n")
+    expect(body.length < 6000, `${name}: the comment stays small`).toEqual(true)
+  }
+  if (name === "hostile-bench-paths") {
+    const row = parts.lines.find((line) => line.startsWith("| Performance |"))!
+    expect(
+      row,
+      `${name}: file names are code spans, pipes are escaped, statuses are known words`,
+    ).toEqual("| Performance | `` perf/`x`\\|@someone.bench.ts ``: same; ` perf/[x](https:/evil.example).bench.ts `: unknown (warned) |")
+    expect(row.split(/(?<!\\)\|/).length, `${name}: the row keeps its three cells`).toEqual(4)
+  }
+  if (name === "odd-run-url") {
+    expect(body.includes("[Workflow run]("), `${name}: no link from an address that is not plain`).toEqual(false)
+    expect(body.includes("](https://evil.example"), `${name}: the odd address is not a link`).toEqual(false)
+    expect(body.includes("Artifact `proof-card`"), `${name}: the artifact is still named`).toEqual(true)
+  }
+}

@@ -1,6 +1,11 @@
 // Posts or updates one sticky PR comment from the proof card. Used by action.yml.
-// Skips silently (exit 0) when comments are disabled, the event is not a pull request, no token is
-// available, the card is missing, or GitHub denies the comment permission (for example a fork PR).
+// Skips (exit 0) when comments are disabled, the event is not a pull request, no token is available, the
+// proof step produced no verdict, the card is missing, or GitHub denies the comment permission (a fork PR).
+// Nothing here fails the job: the comment is a courtesy.
+//
+// Only a comment the token's own identity wrote is updated. The hidden marker alone does not identify it,
+// since anyone can put one in a comment; the author is what cannot be forged. And text that comes from the
+// repository (file names, failure messages, tool output) stays inside a code span or a fence it cannot close.
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -8,9 +13,22 @@ import { join, resolve } from "node:path"
 import type { ProofReport } from "./proof"
 
 const MARKER = "<!-- proofkit:proof-card -->"
+const VERDICTS = new Set(["passed", "failed", "partial", "inconclusive", "unproven"])
+const STROBE_STATUSES = new Set(["better", "same", "worse", "unclear", "refused", "error"])
+// The card excerpt: at most this many lines, this many characters on a line, and this many in all.
+const EXCERPT_LINES = 60
+const EXCERPT_LINE = 500
+const EXCERPT_CHARS = 10_000
 const trueValue = (value: string | undefined) => /^(1|true|yes|on)$/i.test((value ?? "").trim())
 
 type ProofFiles = { json: string; card?: string }
+type MarkerComment = { id: string; login: string; type: string }
+
+// Runs `gh` with the environment (the token included) and without a shell: arguments are passed as they
+// are, so nothing that comes from the repository is ever interpreted.
+function gh(args: string[], env: NodeJS.ProcessEnv) {
+  return spawnSync("gh", args, { encoding: "utf8", env })
+}
 
 function gitRoot(directory: string): string | null {
   const result = spawnSync("git", ["-C", directory, "rev-parse", "--show-toplevel"], { encoding: "utf8" })
@@ -28,6 +46,19 @@ function findProofFiles(directory: string): ProofFiles | null {
   return null
 }
 
+function isReport(value: unknown): value is ProofReport {
+  if (typeof value !== "object" || value === null) return false
+  const report = value as Partial<ProofReport>
+  return (
+    typeof report.verdict === "string" &&
+    typeof report.summary === "string" &&
+    typeof report.tear?.skipped === "boolean" &&
+    Array.isArray(report.tear.files) &&
+    typeof report.strobe?.configured === "boolean" &&
+    Array.isArray(report.strobe.files)
+  )
+}
+
 function tearCell(report: ProofReport): string {
   if (report.tear.skipped) return "skipped on request"
   const files = report.tear.files
@@ -38,18 +69,67 @@ function tearCell(report: ProofReport): string {
   return `${files.length} file${files.length === 1 ? "" : "s"}, ${passed}/${runs} runs passed${failed ? `, ${failed} failed` : ""}`
 }
 
+// Text from the repository as one table cell: a code span whose delimiter is longer than any run of
+// backticks in the text, with pipes escaped, so it can neither split the row nor become markdown or a mention.
+export function cell(text: string): string {
+  const flat = text.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")
+  const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((run) => run.length))
+  const fence = "`".repeat(longest + 1)
+  return `${fence} ${flat} ${fence}`
+}
+
 function strobeCell(report: ProofReport): string {
   if (report.strobe.skipped) return "skipped on request"
   if (!report.strobe.configured) return "not assessed"
   if (report.strobe.files.length === 0) return "not assessed (no bench files)"
-  return report.strobe.files.map((file) => `${file.file}: ${file.status}${file.warned ? " (warned)" : ""}`).join("; ")
+  return report.strobe.files
+    .map((file) => `${cell(String(file.file))}: ${STROBE_STATUSES.has(file.status) ? file.status : "unknown"}${file.warned ? " (warned)" : ""}`)
+    .join("; ")
+}
+
+// A link only for a plain http(s) address: in a link target anything else could end the link early.
+function runLine(runUrl: string): string {
+  const url = /^https?:\/\/[^\s()<>"]+$/.exec(runUrl)?.[0]
+  return url ? `[Workflow run](${url}) · artifact \`proof-card\`` : "Artifact `proof-card`"
+}
+
+// A tilde fence one character longer than the longest run of tildes in the text, so no line of the text can
+// close it. Three is the shortest fence there is.
+export function fenceFor(text: string): string {
+  const longest = Math.max(0, ...(text.match(/~+/g) ?? []).map((run) => run.length))
+  return "~".repeat(Math.max(3, longest + 1))
+}
+
+export type Excerpt = { text: string; shown: number; total: number; truncated: boolean }
+
+// The start of the card: long lines are cut and the whole is capped, so the comment stays readable and well
+// under GitHub's size limit whatever the repository put in it. Control characters (terminal colour codes
+// among them) are dropped.
+export function excerpt(card: string): Excerpt {
+  const all = card
+    .replace(/\r/g, "")
+    .replace(/\n+$/, "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .split("\n")
+  const kept: string[] = []
+  let used = 0
+  for (const line of all) {
+    const characters = [...line]
+    const cut = characters.length > EXCERPT_LINE ? `${characters.slice(0, EXCERPT_LINE).join("")} …` : line
+    if (kept.length >= EXCERPT_LINES || used + cut.length > EXCERPT_CHARS) break
+    kept.push(cut)
+    used += cut.length + 1
+  }
+  return { text: kept.join("\n"), shown: kept.length, total: all.length, truncated: kept.length < all.length }
 }
 
 export function commentBody(report: ProofReport, card: string | undefined, runUrl: string): string {
+  // Only the words proofkit uses; the heading must stay one line that says what it means.
+  const verdict = VERDICTS.has(report.verdict) ? report.verdict.toUpperCase() : "UNKNOWN"
   const lines = [
     MARKER,
     "",
-    `## Proofkit: ${report.verdict.toUpperCase()}`,
+    `## Proofkit: ${verdict}`,
     "",
     report.summary,
     "",
@@ -58,12 +138,37 @@ export function commentBody(report: ProofReport, card: string | undefined, runUr
     `| Model tests | ${tearCell(report)} |`,
     `| Performance | ${strobeCell(report)} |`,
     "",
-    runUrl ? `[Workflow run](${runUrl}) · artifact \`proof-card\`` : "Artifact `proof-card`",
+    runLine(runUrl),
   ]
   if (card) {
-    lines.push("", "<details>", "<summary>Proof card excerpt</summary>", "", "~~~markdown", ...card.split("\n").slice(0, 60), "~~~", "</details>")
+    const part = excerpt(card)
+    const fence = fenceFor(part.text)
+    lines.push("", "<details>", "<summary>Proof card excerpt</summary>", "", `${fence}markdown`, part.text, fence)
+    if (part.truncated) {
+      lines.push("", `_First ${part.shown} of ${part.total} lines; the whole card is in the \`proof-card\` artifact._`)
+    }
+    lines.push("</details>")
   }
   return `${lines.join("\n")}\n`
+}
+
+// Every comment on the pull request that carries the marker, oldest first, with who wrote it.
+function markerComments(repo: string, pr: string, env: NodeJS.ProcessEnv): MarkerComment[] | null {
+  const jq = `.[] | select(.body | contains("${MARKER}")) | [(.id | tostring), (.user.login // ""), (.user.type // "")] | @tsv`
+  const list = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments`, "--jq", jq], env)
+  if (list.status !== 0) return null
+  return list.stdout.split("\n").flatMap((line) => {
+    const [id, login, type] = line.split("\t")
+    return id && /^\d+$/.test(id) ? [{ id, login: login ?? "", type: type ?? "" }] : []
+  })
+}
+
+// The login the token acts as, or null when the token cannot read it: a GitHub App installation token
+// cannot call GET /user, while the Actions token, a personal access token and a user-to-server token can.
+function ownLogin(env: NodeJS.ProcessEnv): string | null {
+  const result = gh(["api", "user", "--jq", ".login"], env)
+  const login = result.status === 0 ? result.stdout.trim() : ""
+  return login || null
 }
 
 function skip(reason: string): number {
@@ -71,50 +176,75 @@ function skip(reason: string): number {
   return 0
 }
 
+const refused = (result: { stderr: string }) => /HTTP (403|404)\b/.test(result.stderr)
+
 export function main(env: NodeJS.ProcessEnv = process.env): number {
   if (!trueValue(env.PROOF_COMMENT)) return skip("comment input is false")
   if (env.GITHUB_EVENT_NAME !== "pull_request") return skip("not a pull_request event")
   const pr = (env.PR_NUMBER ?? "").trim()
   if (!pr) return skip("no pull request number")
+  if (!/^\d+$/.test(pr)) return skip("the pull request number is not a number")
   const token = env.GH_TOKEN || env.GITHUB_TOKEN
   if (!token) return skip("no GitHub token")
   const repo = env.GITHUB_REPOSITORY
   if (!repo) return skip("no GITHUB_REPOSITORY")
+  // Only a report from this run's proof step. Without its verdict, a proof.json that is merely in the
+  // checkout (committed, or left behind) must not be spoken for.
+  const stepVerdict = (env.PROOF_VERDICT ?? "").trim()
+  if (!VERDICTS.has(stepVerdict)) return skip("the proof step reported no verdict")
 
   const files = findProofFiles(env.PROOF_DIRECTORY ?? ".")
   if (!files) return skip("proof.json not found")
-  let report: ProofReport
+  let parsed: unknown
   try {
-    report = JSON.parse(readFileSync(files.json, "utf8")) as ProofReport
+    parsed = JSON.parse(readFileSync(files.json, "utf8"))
   } catch {
     return skip("proof.json is not valid JSON")
   }
+  if (!isReport(parsed)) return skip("proof.json is not a proof report")
+  if (parsed.verdict !== stepVerdict) return skip("proof.json is not this run's report")
   const card = files.card && existsSync(files.card) ? readFileSync(files.card, "utf8") : undefined
-  const runUrl = env.RUN_URL ?? ""
-  const body = commentBody(report, card, runUrl)
+  const body = commentBody(parsed, card, env.RUN_URL ?? "")
+
+  const comments = markerComments(repo, pr, env)
+  if (!comments) return skip("GitHub API unavailable or comment permission denied")
+  // The comments this identity wrote. With the login known the match is exact and the oldest is kept.
+  // Without it, any bot's marker comment qualifies, newest first: GitHub refuses a write to someone
+  // else's, and the next one is tried.
+  const login = ownLogin(env)
+  const ours = comments.filter((comment) => (login ? comment.login === login : comment.type === "Bot"))
+  const candidates = login ? ours : ours.reverse()
 
   const endpoint = `repos/${repo}/issues/${pr}/comments`
-  const list = spawnSync("gh", ["api", "--paginate", endpoint, "--jq", `.[] | select(.body | contains("${MARKER}")) | .id`], {
-    encoding: "utf8",
-    env,
-  })
-  if (list.status !== 0) return skip("GitHub API unavailable or comment permission denied")
-  const id = list.stdout.split(/\s+/).find(Boolean)
-
   const directory = mkdtempSync(join(tmpdir(), "proofkit-comment-"))
   const bodyFile = join(directory, "comment.md")
   try {
     writeFileSync(bodyFile, body)
-    const args = id
-      ? ["api", "--method", "PATCH", `repos/${repo}/issues/comments/${id}`, "-F", `body=@${bodyFile}`]
-      : ["api", "--method", "POST", endpoint, "-F", `body=@${bodyFile}`]
-    const result = spawnSync("gh", args, { encoding: "utf8", env })
-    if (result.status !== 0) return skip("GitHub API unavailable or comment permission denied")
-    console.log(`proof comment ${id ? "updated" : "posted"}${id ? ` (${id})` : ""}`)
+    for (const comment of candidates) {
+      const result = gh(["api", "--method", "PATCH", `repos/${repo}/issues/comments/${comment.id}`, "-F", `body=@${bodyFile}`], env)
+      if (result.status === 0) {
+        // Said when the match could not be exact, so a custom token's setup can be understood from the log.
+        const how = login ? "" : " (the token's login is not readable; matched by bot author)"
+        console.log(`proof comment updated (${comment.id})${how}`)
+        return 0
+      }
+      if (!refused(result)) return skip("GitHub API unavailable or comment permission denied")
+      // Not this identity's to edit any more, or gone: try the next one, else post a new comment.
+    }
+    const created = gh(["api", "--method", "POST", endpoint, "-F", `body=@${bodyFile}`], env)
+    if (created.status !== 0) return skip("GitHub API unavailable or comment permission denied")
+    console.log("proof comment posted")
     return 0
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
 }
 
-if (import.meta.main) process.exit(main())
+if (import.meta.main) {
+  try {
+    process.exit(main())
+  } catch (error) {
+    console.error(`proof comment skipped: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(0)
+  }
+}
