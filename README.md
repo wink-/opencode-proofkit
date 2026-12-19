@@ -67,6 +67,39 @@ apply to it.
 - **The agent that runs the fix loop must be allowed to edit.** The session's agent decides who fixes a
   failure; an agent whose permissions deny `edit` can only delegate.
 
+## Ignoring files
+
+A proof covers every tear test and every strobe bench it finds under the repository root. To leave some out
+(generated clones, fixtures, a test that needs a service), put a `.proofkitignore` at that root. Discovery
+reads it, so it holds for the command line, `/proof` and the `proofkit_proof` tool, and the GitHub Action
+alike; the action needs no input for it.
+
+```
+# generated clones and fixtures
+spikes/repos/**
+fixtures/
+# every system test, anywhere
+**/*.system.ts
+# one slow test, and a directory with or without the slash
+tests/slow.tear.ts
+vendor
+```
+
+- One pattern per line: a glob relative to the repository root, `/` as the separator, case-sensitive. Blank
+  lines and lines that start with `#` are ignored; whitespace around a line and a CR are removed.
+- A pattern matches a file, or a directory on the way to it, so a directory pattern leaves out everything
+  under it: `vendor` and `vendor/` both leave out the `vendor` tree.
+- `*` stays within one name, `**` crosses directories (`**/*.system.ts` also matches one at the root), and
+  `?`, `[…]` and `{a,b}` work as in shell globs. A leading `/` is allowed and means nothing more.
+- Not supported, and an error that stops the proof before anything runs, naming the file and the line:
+  `!` negation (list what to leave out, not what to keep), `..`, a second leading `/`, a backslash, and an
+  unclosed `[` or `{`.
+
+Dot-directories and `node_modules` are never scanned, with or without the file. A file that is left out
+counts as absent: when nothing is left, the verdict is `UNPROVEN` with the usual explanation. The file does
+not touch `strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file
+they are given: `.proofkitignore` decides what a proof covers, not what can be run.
+
 ## GitHub Action
 
 Use the composite action from a caller workflow:
@@ -203,7 +236,8 @@ PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`, 
 
 ## What a repository needs
 
-- **Model tests:** `*.tear.ts` files anywhere in the tree. Dot-directories and `node_modules` are not scanned.
+- **Model tests:** `*.tear.ts` files anywhere in the tree. Dot-directories and `node_modules` are not scanned,
+  and a [`.proofkitignore`](#ignoring-files) at the root can leave files out.
 - **Performance:** a `strobe.json` and `*.bench.ts` files (`bunx @hona/strobe init --target lib` writes a first
   one). Use `script()` targets and give each run at least 100 ms of work.
 - The base for the comparison is detected from `origin/HEAD`, else `origin/main`, `main`, `origin/master` or `master`;
@@ -269,13 +303,13 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 18 tests, 50/50 runs each (900/900), about 71 s |
+| `bun run test` | 19 tests, 50/50 runs each (950/950), about 76 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` | exit 0; outputs `verdict=partial`, `exit-code=0`; card `PARTIAL` |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 23 model tests, 1150/1150 runs (5 fixture tests + 18 in `tests/`) |
-| same with `--junit proof.junit.xml` | `PARTIAL`, exit 0; `proof.junit.xml` beside the card parses: 24 suites, 24 cases (23 tear passes with run counts that sum to the 1150 runs, 1 skipped strobe placeholder), 0 failures, 0 errors, 10.6 KB |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 24 model tests, 1200/1200 runs (5 fixture tests + 19 in `tests/`) |
+| same with `--junit proof.junit.xml` | `PARTIAL`, exit 0; `proof.junit.xml` beside the card parses: 25 suites, 25 cases (24 tear passes with run counts that sum to the 1200 runs, 1 skipped strobe placeholder), 0 failures, 0 errors, 11.0 KB |
 | `bun run proof --dir <scratch repo> --junit out/proof.junit.xml` on a failing, a passing and a broken tear test | `FAILED`, exit 1; the XML has `<failure>` on the failing test with its message, step and replay command, `<error>` for the file tear could not read, the passing test with counts, and a skipped strobe placeholder; `out/` was created |
 | same with `--junit <a regular file>/proof.junit.xml` | exit 3 and `junit error: could not write …` on stderr; card and verdict unchanged |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=<scratch repo>` and `PROOF_JUNIT=true`, run from another directory | exit 1 (`FAILED`); outputs `verdict=failed`, `exit-code=1`, `junit=<scratch repo>/proof.junit.xml` beside the card. With `PROOF_JUNIT=false`: `junit=` empty |
@@ -294,6 +328,10 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | the same eight times with one defence removed at a time (ownership filter, fence length, code spans, verdict gate, new-comment fallback, bot fallback, report check, excerpt limit) | each removal fails its scenario |
 | on a pull request: a decoy comment written by a user account and carrying the marker, next to the bot's own comment; then the Proof workflow rerun | `proof comment updated (<id>) (the token's login is not readable; matched by bot author)`: the bot's comment was updated, the decoy's body and time were untouched. The default Actions token is refused by `GET /user`, like any installation token |
 | the bot's comment removed, so that only the decoy carried the marker; rerun | `proof comment posted`: a new comment by `github-actions[bot]`, the decoy still untouched; the next rerun updated that new comment and added none |
+| `discoverChecks` on this repository, without and with a `.proofkitignore` holding `spikes/repos/**` | 24 tear files and 2 benches, 4 of the tests under `spikes/repos`; then 20 and 0, none under `spikes/repos`. With a third line `!keep` added: it throws `.proofkitignore line 3: `!` negation is not supported: …` |
+| a scratch repository with three passing tear tests, `fast.tear.ts`, `slow.tear.ts` and `vendor/deep/vendored.tear.ts`, through `bun src/cli.ts --dir` | no file: the card covers all three, `PARTIAL`, exit 0. `slow.tear.ts`: the other two. `vendor/`, and `vendor`: `fast` and `slow`. `fast.tear.ts` and `vendor/`: `slow` alone. `**/*.tear.ts`: `UNPROVEN`, exit 2. A second line `!fast.tear.ts`: exit 1, ``error: .proofkitignore line 2: `!` negation is not supported: …``, one line, no card written |
+| the same scratch repository through `bash scripts/action-proof.sh` | `**`: exit 2, `verdict=unproven`, `exit-code=2`; the refused line: exit 1, `verdict=unknown`, `exit-code=1`, with the `error:` line in the step log |
+| `tests/ignore.tear.ts`, 39 scenarios | the rules (27 texts: what each leaves out, or what it refuses and on which line), discovery over 8 trees, a whole proof with everything left out (with and without `strobe.json`), the real CLI on a refused line, and the path form on every platform. Seven rules removed one at a time (a directory on the way, the trailing slash, `..`, `!`, discovery itself, the POSIX form, the one-line error) each fail a scenario |
 | `bun run release:check` | `Release preflight: ok`, package 0.1.4, tag not checked (the branch check) |
 | `bun run release:check -- --tag v0.1.4` | `Release preflight: ok`, tag v0.1.4 |
 | `bun run release:check -- --tag v0.1.3` | failed, exit 1: `tag v0.1.3 does not match package version 0.1.4` |
@@ -323,7 +361,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | Command | Result |
 |---|---|
 | `bun run check` with 2.6.4 types | passed |
-| `bun run test` with 2.6.4 types | 18 tests, 50/50 runs each (900/900) |
+| `bun run test` with 2.6.4 types | 19 tests, 50/50 runs each (950/950) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
 | Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
@@ -373,7 +411,8 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 - **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
   recorded/synthetic output, CLI argument parsing, card rendering, JUnit XML rendering and escaping, git base
-  detection, file discovery, release preflight (metadata, and which environments count as a tag), the three
+  detection, file discovery and the `.proofkitignore` rules, release preflight (metadata, and which environments
+  count as a tag), the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
   the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, who the sticky PR comment may
@@ -407,6 +446,7 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `src/runner.ts` | Child processes, tool binaries, git |
 | `src/tear.ts`, `src/strobe.ts` | Run one tear target / one strobe bench and read the result |
 | `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
+| `src/ignore.ts` | `.proofkitignore` at the repository root: which tear tests and benches a proof leaves out |
 | `src/junit.ts` | Renders the report as JUnit XML (`--junit`) and writes it beside the card |
 | `src/tools.ts` | The three agent tools |
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |

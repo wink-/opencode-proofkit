@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, join, relative, sep } from "node:path"
+import { isIgnored, loadIgnore } from "./ignore"
 import { git } from "./runner"
 import { runStrobeBench, type StrobeResult } from "./strobe"
 import { runTear, type TearResult } from "./tear"
@@ -43,11 +44,19 @@ function* walk(root: string): Generator<string> {
   }
 }
 
-// Test and bench files under root, as absolute paths in sorted order. Dot-directories, node_modules and .git are skipped.
+// Test and bench files under root, as absolute paths in sorted order. Dot-directories, node_modules and .git
+// are skipped, and so is whatever `.proofkitignore` at the root leaves out. An invalid line there throws,
+// before anything is run.
 export function discoverChecks(root: string): { tear: string[]; benches: string[] } {
+  const rules = loadIgnore(root)
   const files = [...walk(root)].sort()
-  return { tear: files.filter(isTearTarget), benches: files.filter(isBench) }
+  const kept = rules.length === 0 ? files : files.filter((file) => !isIgnored(rules, posixPath(relative(root, file))))
+  return { tear: kept.filter(isTearTarget), benches: kept.filter(isBench) }
 }
+
+// The path with `/` as its only separator: the form `.proofkitignore` patterns are written in, whichever
+// separator this platform uses. `separator` is this platform's, and is a parameter only for the tests.
+export const posixPath = (path: string, separator: string = sep): string => path.split(separator).join("/")
 
 // The branch a change will be merged into: origin's default branch when git knows it, else a common name.
 export function defaultBase(root: string): string | null {

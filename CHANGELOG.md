@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `.proofkitignore` at the repository root: which tear tests and strobe benches a proof leaves out. One glob
+  per line, relative to the root, with `*`, `**`, `?`, `[…]` and `{a,b}`; a directory pattern leaves out
+  everything under it, so `vendor` and `vendor/` both leave out the `vendor` tree. Discovery reads it, so it
+  holds for the command line, `/proof`, the `proofkit_proof` tool and the GitHub Action without a new input.
+  `!` negation, `..`, a second leading `/`, a backslash and an unclosed `[` or `{` are refused, naming the
+  file and the line, before anything runs. A file that is left out counts as absent: with everything left
+  out the verdict is `unproven` with the usual explanation.
+
+### Changed
+
+- The command line reports a fault in its setup (an unknown option, a refused `.proofkitignore` line) as one
+  `error:` line, without a stack trace. The exit code is still 1.
+
 ## [0.1.4] - 2026-12-19
 
 ### Fixed
