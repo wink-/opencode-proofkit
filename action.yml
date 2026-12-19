@@ -1,0 +1,70 @@
+name: "Proofkit"
+description: "Run proofkit's model tests and strobe benches, write a proof card, and expose the verdict."
+author: "Rob Winkky"
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  directory:
+    description: "Repository directory to check, relative to the workspace or absolute."
+    required: false
+    default: "."
+  base:
+    description: "Git ref to compare strobe against. Empty uses proofkit's default base detection."
+    required: false
+    default: ""
+  no_base:
+    description: "Force an A/A strobe comparison with --no-base. Set to true; takes precedence over base."
+    required: false
+    default: "false"
+  runs:
+    description: "Number of tear runs per test. Empty uses tear's default."
+    required: false
+    default: ""
+  skip_tear:
+    description: "Skip model tests with --skip-tear. Set to true."
+    required: false
+    default: "false"
+  skip_strobe:
+    description: "Skip performance benches with --skip-strobe. Set to true."
+    required: false
+    default: "false"
+  bun_version:
+    description: "Bun version used to install and run proofkit."
+    required: false
+    default: "1.4.5"
+
+outputs:
+  verdict:
+    description: "Proof verdict: passed, failed, partial, inconclusive, unproven, or unknown."
+    value: ${{ steps.proof.outputs.verdict }}
+  exit-code:
+    description: "Proof CLI exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven."
+    value: ${{ steps.proof.outputs.exit-code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Set up Bun"
+      uses: "oven-sh/setup-bun@v2"
+      with:
+        bun-version: ${{ inputs.bun_version }}
+
+    - name: "Install proofkit"
+      shell: "bash"
+      working-directory: ${{ github.action_path }}
+      run: "bun install --frozen-lockfile"
+
+    - name: "Run proofkit"
+      id: "proof"
+      shell: "bash"
+      env:
+        PROOF_DIRECTORY: ${{ inputs.directory }}
+        PROOF_BASE: ${{ inputs.base }}
+        PROOF_NO_BASE: ${{ inputs.no_base }}
+        PROOF_RUNS: ${{ inputs.runs }}
+        PROOF_SKIP_TEAR: ${{ inputs.skip_tear }}
+        PROOF_SKIP_STROBE: ${{ inputs.skip_strobe }}
+        PROOF_ACTION_PATH: ${{ github.action_path }}
+      run: 'bash "${{ github.action_path }}/scripts/action-proof.sh"'

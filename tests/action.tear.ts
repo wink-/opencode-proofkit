@@ -1,0 +1,249 @@
+import { spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { choice, expect, host, test } from "@anomaly/tear/mbt"
+
+const root = mkdtempSync(join(tmpdir(), "proofkit-action-"))
+process.once("exit", () => rmSync(root, { recursive: true, force: true }))
+
+const actionRoot = join(root, "action")
+mkdirSync(join(actionRoot, "src"), { recursive: true })
+writeFileSync(join(actionRoot, "src", "cli.ts"), "")
+const bin = join(root, "bin")
+mkdirSync(bin, { recursive: true })
+const fakeBun = join(bin, "bun")
+writeFileSync(
+  fakeBun,
+  [
+    "#!/usr/bin/env bash",
+    "printf '%s\\n' \"$@\" > \"$FAKE_BUN_ARGS\"",
+    "FAKE_BUN_VERDICT=${FAKE_BUN_VERDICT-PARTIAL}",
+    "if [ -n \"$FAKE_BUN_VERDICT\" ]; then printf '%s\\n' \"$FAKE_BUN_VERDICT: fake proof summary\"; fi",
+    "printf '%s\\n' 'card: fake'",
+    "exit \"${FAKE_BUN_EXIT:-0}\"",
+    "",
+  ].join("\n"),
+)
+chmodSync(fakeBun, 0o755)
+
+const script = fileURLToPath(new URL("../scripts/action-proof.sh", import.meta.url))
+const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML
+const manifest = yaml.parse(readFileSync(fileURLToPath(new URL("../action.yml", import.meta.url)), "utf8")) as {
+  name: string
+  inputs: Record<string, { default?: string; required?: boolean }>
+  outputs: Record<string, { value: string }>
+  runs: { using: string; steps: Array<Record<string, unknown>> }
+}
+const example = readFileSync(fileURLToPath(new URL("../examples/proof-on-pr.yml", import.meta.url)), "utf8")
+
+type Scenario = {
+  name: string
+  env?: Record<string, string>
+  expectedArgs: string[]
+  expectedCode: number
+  expectedVerdict: string
+  expectedOutputs: string
+}
+
+const scenarios: Scenario[] = [
+  {
+    name: "defaults",
+    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: "verdict=partial\nexit-code=0\n",
+  },
+  {
+    name: "all-options",
+    env: {
+      PROOF_DIRECTORY: "packages/app",
+      PROOF_BASE: "origin/main",
+      PROOF_RUNS: "25",
+      PROOF_SKIP_TEAR: "true",
+      PROOF_SKIP_STROBE: "TRUE",
+    },
+    expectedArgs: [
+      join(actionRoot, "src", "cli.ts"),
+      "--dir",
+      "packages/app",
+      "--base",
+      "origin/main",
+      "--runs",
+      "25",
+      "--skip-tear",
+      "--skip-strobe",
+    ],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: "verdict=partial\nexit-code=0\n",
+  },
+  {
+    name: "no-base-wins",
+    env: { PROOF_BASE: "origin/main", PROOF_NO_BASE: "true" },
+    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", ".", "--no-base"],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: "verdict=partial\nexit-code=0\n",
+  },
+  {
+    name: "failed-verdict",
+    env: { FAKE_BUN_EXIT: "1", FAKE_BUN_VERDICT: "FAILED" },
+    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedCode: 1,
+    expectedVerdict: "failed",
+    expectedOutputs: "verdict=failed\nexit-code=1\n",
+  },
+  {
+    name: "unknown-verdict",
+    env: { FAKE_BUN_VERDICT: "" },
+    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedCode: 0,
+    expectedVerdict: "unknown",
+    expectedOutputs: "verdict=unknown\nexit-code=0\n",
+  },
+  {
+    name: "invalid-boolean",
+    env: { PROOF_SKIP_TEAR: "maybe" },
+    expectedArgs: [],
+    expectedCode: 2,
+    expectedVerdict: "",
+    expectedOutputs: "",
+  },
+]
+
+type Action = { Run: { name: string } } | { Manifest: {} }
+type Reply =
+  | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stderr: string }
+  | {
+      kind: "manifest"
+      name: string
+      using: string
+      inputs: string[]
+      inputDefaults: Record<string, string | undefined>
+      outputs: string[]
+      outputValues: string[]
+      steps: number
+      installCommand: string
+      runStepId: string
+      exampleHasUses: boolean
+      exampleUploads: boolean
+      exampleAlways: boolean
+    }
+type App = { replies: Reply[] }
+type Snap = { count: number }
+
+const actionHost = host<App, Action, Reply, Snap>({
+  open: () => ({ replies: [] }),
+  act(app, action) {
+    let reply: Reply
+    if ("Manifest" in action) {
+      const install = manifest.runs.steps.find((step) => String(step.run ?? "").includes("bun install"))
+      const proof = manifest.runs.steps.find((step) => step.id === "proof")
+      reply = {
+        kind: "manifest",
+        name: manifest.name,
+        using: manifest.runs.using,
+        inputs: Object.keys(manifest.inputs).sort(),
+        inputDefaults: Object.fromEntries(Object.entries(manifest.inputs).map(([key, value]) => [key, value.default])),
+        outputs: Object.keys(manifest.outputs).sort(),
+        outputValues: Object.values(manifest.outputs).map((output) => output.value),
+        steps: manifest.runs.steps.length,
+        installCommand: String(install?.run ?? ""),
+        runStepId: String(proof?.id ?? ""),
+        exampleHasUses: example.includes("uses: wink-/opencode-proofkit@main"),
+        exampleUploads: example.includes("actions/upload-artifact@v4") && example.includes("PROOF.md") && example.includes("proof.json"),
+        exampleAlways: example.includes("if: always()"),
+      }
+    } else {
+      const scenario = scenarios.find((item) => item.name === action.Run.name)!
+      const runDir = mkdtempSync(join(root, "run-"))
+      const argsFile = join(runDir, "args.txt")
+      const outputFile = join(runDir, "github-output.txt")
+      const result = spawnSync("bash", [script], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          PROOF_ACTION_PATH: actionRoot,
+          GITHUB_OUTPUT: outputFile,
+          FAKE_BUN_ARGS: argsFile,
+          ...(scenario.env ?? {}),
+        },
+      })
+      const args = existsSync(argsFile) ? readFileSync(argsFile, "utf8").trim().split("\n").filter(Boolean) : []
+      const outputs = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : ""
+      reply = {
+        kind: "run",
+        name: scenario.name,
+        code: result.status,
+        args,
+        outputs,
+        stderr: result.stderr,
+      }
+    }
+    app.replies.push(reply)
+    return reply
+  },
+  observe: (app) => ({ count: app.replies.length }),
+})
+
+export default test<Action, { calls: number }, { action: typeof actionHost }>({
+  id: "proofkit-github-action",
+  description: "The composite action manifest, proof invocation script, argument mapping, outputs, and exit code are correct",
+  maxSteps: 10,
+  hosts: { action: actionHost },
+  state: () => ({ calls: 0 }),
+  choices: () => [
+    ...scenarios.map((scenario) => choice<Action>({ Run: { name: scenario.name } })),
+    choice<Action>({ Manifest: {} }),
+  ],
+  act(w, action) {
+    w.state.calls += 1
+    w.hosts.action.send(action)
+  },
+  check(w) {
+    w.apps.action.replies.forEach((reply) => {
+      if (reply.kind === "manifest") {
+        expect(reply.name, "action name").toEqual("Proofkit")
+        expect(reply.using, "action runner").toEqual("composite")
+        expect(reply.inputs, "action inputs").toEqual([
+          "base",
+          "bun_version",
+          "directory",
+          "no_base",
+          "runs",
+          "skip_strobe",
+          "skip_tear",
+        ])
+        expect(reply.inputDefaults["directory"], "directory default").toEqual(".")
+        expect(reply.inputDefaults["base"], "base default").toEqual("")
+        expect(reply.inputDefaults["no_base"], "no_base default").toEqual("false")
+        expect(reply.inputDefaults["runs"], "runs default").toEqual("")
+        expect(reply.inputDefaults["skip_tear"], "skip_tear default").toEqual("false")
+        expect(reply.inputDefaults["skip_strobe"], "skip_strobe default").toEqual("false")
+        expect(reply.inputDefaults["bun_version"], "bun_version default").toEqual("1.4.5")
+        expect(reply.outputs, "action outputs").toEqual(["exit-code", "verdict"])
+        expect(reply.outputValues, "action output values").toEqual([
+          "${{ steps.proof.outputs.verdict }}",
+          "${{ steps.proof.outputs.exit-code }}",
+        ])
+        expect(reply.steps, "composite step count").toEqual(3)
+        expect(reply.installCommand, "install command").toEqual("bun install --frozen-lockfile")
+        expect(reply.runStepId, "proof step id").toEqual("proof")
+        expect(reply.exampleHasUses, "example uses the action").toEqual(true)
+        expect(reply.exampleUploads, "example uploads the card").toEqual(true)
+        expect(reply.exampleAlways, "example uploads on failure").toEqual(true)
+      } else {
+        const scenario = scenarios.find((item) => item.name === reply.name)!
+        expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)
+        expect(reply.code, `${reply.name}: exit code`).toEqual(scenario.expectedCode)
+        expect(reply.outputs, `${reply.name}: outputs`).toEqual(scenario.expectedOutputs)
+        if (scenario.name === "invalid-boolean") {
+          expect(reply.stderr.includes("invalid boolean input 'maybe'"), `${reply.name}: error message`).toEqual(true)
+        }
+      }
+    })
+  },
+})
