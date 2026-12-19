@@ -81,7 +81,13 @@ export function finish(
 }
 
 if (import.meta.main) {
-  const options = parseArgs(process.argv.slice(2))
-  const report = await proof(options)
-  process.exit(finish(report, options))
+  try {
+    const options = parseArgs(process.argv.slice(2))
+    const report = await proof(options)
+    process.exit(finish(report, options))
+  } catch (error) {
+    // A fault in the setup (an argument, a `.proofkitignore` line): said once, without a stack trace.
+    console.error(`error: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  }
 }
