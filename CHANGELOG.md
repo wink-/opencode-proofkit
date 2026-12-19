@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.1.1] - 2026-12-19
 
 ### Added
 
@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   card excerpt. Callers need `pull-requests: write`; fork read-only tokens, non-PR events and missing tokens skip
   the comment without failing the proof. Covered by `tests/comment.tear.ts` (create/update marker, safe skips).
   The example and self-proof workflows enable it.
+- Release preflight (`bun run release:check`) and a tag-driven GitHub release workflow that validates the
+  package/changelog/tag, runs the test suites, and creates the GitHub Release from the matching changelog
+  section.
 
 ## [0.1.0] - 2026-12-19
 
@@ -54,4 +57,5 @@ All notable changes to this project are documented here. The format follows
   `/proof` and `proofkit_tear`; GitHub Action manifest and invocation-shell tests.
 - See the Linux verification table in `README.md` for exact commands and results.
 
+[0.1.1]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1
 [0.1.0]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.0

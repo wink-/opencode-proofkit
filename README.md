@@ -99,6 +99,23 @@ key stats, workflow-run link, and a short card excerpt. The caller workflow must
 comment permission failure skips the comment without failing the proof; non-PR events and missing tokens skip
 too. Reruns update the same comment through a hidden marker instead of adding duplicates.
 
+## Release workflow
+
+Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on pushed `v*`
+tags:
+
+1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
+   latest released `CHANGELOG.md` heading, that the changelog section/link exists and no `Unreleased` section
+   remains, that the package exports resolve and the local plugin metadata agrees, and that the tag is
+   `v<version>`.
+2. `bun run check` and `bun run test` run.
+3. The matching changelog section becomes the GitHub Release notes, and `gh release create --verify-tag`
+   creates the release with `contents: write`.
+
+`workflow_dispatch` with a `tag` input validates the same checks but creates no release. Do not create a `v0.1.1`
+tag or release until the release is approved; this repository currently documents `v0.1.0` as the existing
+release.
+
 This repository runs its own action on pull requests and pushes to `main` in
 [`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`), posting a sticky
 PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`/`proof.json` as the `proof-card`
@@ -181,12 +198,12 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 16 tests, 50/50 runs each (800/800), about 28 s |
+| `bun run test` | 17 tests, 50/50 runs each (850/850), about 31 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` | exit 0; outputs `verdict=partial`, `exit-code=0`; card `PARTIAL` |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 21 model tests, 1050/1050 runs (5 fixture tests + 16 in `tests/`) |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 22 model tests, 1100/1100 runs (5 fixture tests + 17 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -207,7 +224,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | Command | Result |
 |---|---|
 | `bun run check` with 2.6.4 types | passed |
-| `bun run test` with 2.6.4 types | 16 tests, 50/50 runs each (800/800) |
+| `bun run test` with 2.6.4 types | 17 tests, 50/50 runs each (850/850) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
 | Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
@@ -290,6 +307,8 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card |
 | `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict` and `exit-code` |
 | `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, card excerpt; safe skips |
+| `src/release-check.ts` | Release preflight: package/changelog/plugin metadata/tag consistency and notes extraction |
+| `.github/workflows/release.yml` | Tag-driven release: preflight, check/test, GitHub Release from the changelog section |
 | `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |
 | `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`/`proof.json` |
 | `CHANGELOG.md` | Release notes for v0.1.0 and later |
@@ -309,6 +328,7 @@ bun install            # the tools and the opencode SDK
 bun run fixtures       # build spikes/repos: three libraries at the commits their proofs were verified against, and the sample package
 bun run check          # typecheck against the real plugin types
 bun run test           # proofkit's own tear tests (no fixtures, credentials or model needed)
+bun run release:check  # release preflight: package/changelog/plugin metadata/tag consistency
 bun run tools-check    # the three tools against a repository, through a fake host (no model)
 bun run auth-check     # integrations, an imported credential, and the models it unlocks (no model turn)
 bun run agents-check   # the agents the host offers and what each may do (no model turn)
