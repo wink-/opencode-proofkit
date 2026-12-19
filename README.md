@@ -222,8 +222,9 @@ Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/rel
 tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1),
 [`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2),
 [`v0.1.3`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3),
-[`v0.1.4`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4) and
-[`v0.1.5`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.5) were released this way:
+[`v0.1.4`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4),
+[`v0.1.5`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.5) and
+[`v0.1.6`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.6) were released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
    latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
@@ -378,15 +379,15 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | the same with `**/*.tear.ts` and `**/*.bench.ts` | `UNPROVEN`, exit 2: `Nothing was checked: every model test is left out by .proofkitignore (3 files) and this project has no strobe bench.` Model tests: `Not assessed: every *.tear.ts file (3) is left out by .proofkitignore: fast.tear.ts, slow.tear.ts, vendor/v.tear.ts.` The JUnit placeholder: `Not assessed: every *.tear.ts file (3) is left out by .proofkitignore.` |
 | the same card, JUnit and comment changes with one removed at a time (seven: the section's wording, the Context count, the summary, the JUnit placeholder, the comment's note, the only-when-something-was-left-out rule, the cap of 20) | each removal fails a scenario |
 | `discoverChecks` on this repository, which has no `.proofkitignore` | 24 tear files and 2 benches, `ignored` empty; the report and the card are as before |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.6, tag not checked (the branch check) |
-| `bun run release:check -- --tag v0.1.6` | `Release preflight: ok`, tag v0.1.6 |
-| `bun run release:check -- --tag v0.1.5` | failed, exit 1: `tag v0.1.5 does not match package version 0.1.6` |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.6` |
-| `bun src/release-check.ts --tag v0.1.6 --notes` | the `[0.1.6]` section and nothing else: its Added entry (what `.proofkitignore` left out, in `proof.json`, the card, the JUnit placeholder and the comment, with the one order of reasons), without link definitions, any other version heading or any `Unreleased` text |
-| `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
-| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.6`, `GITHUB_REF_NAME=v0.1.6`) | ok, tag v0.1.6; with `refs/tags/v0.1.5` instead it fails with the tag mismatch |
-| `GITHUB_REF_NAME=v0.1.6 bun run release:check`, nothing else set | ok, tag v0.1.6: a bare ref name still names a tag |
-| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.6] heading before tagging v0.1.6`; then ok, exit 0 |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.7, tag not checked (the branch check) |
+| `bun run release:check -- --tag v0.1.7` | `Release preflight: ok`, tag v0.1.7 |
+| `bun run release:check -- --tag v0.1.6` | failed, exit 1: `tag v0.1.6 does not match package version 0.1.7` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.7` |
+| `bun src/release-check.ts --tag v0.1.7 --notes` | the `[0.1.7]` section and nothing else: its two Changed entries (`/proof` and `proofkit_proof` reporting a fault in the setup, with the verdict kept when the card cannot be written; `tools-check` printing the tool's sentence and exiting 1), without link definitions, any other version heading or any `Unreleased` text |
+| `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/30/merge`, `GITHUB_REF_NAME=30/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "30/merge" is not v<semver>`, `tag "main" is not v<semver>` |
+| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.7`, `GITHUB_REF_NAME=v0.1.7`) | ok, tag v0.1.7; with `refs/tags/v0.1.6` instead it fails with the tag mismatch |
+| `GITHUB_REF_NAME=v0.1.7 bun run release:check`, nothing else set | ok, tag v0.1.7: a bare ref name still names a tag |
+| on a copy of the checkout with `## Unreleased` put back above the release heading: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.7] heading before tagging v0.1.7`; then ok, exit 0 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
