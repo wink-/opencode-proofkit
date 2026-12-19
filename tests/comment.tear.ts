@@ -89,10 +89,16 @@ const commentHost = host<App, Action, Reply, Snap>({
     writeFileSync(join(proofDir, "run.log"), "RAW-LOG-SECRET\n")
     const calls = join(caseRoot, "calls.txt")
     const body = join(caseRoot, "body.md")
+    // Same hygiene as tests/action.tear.ts: the self-proof runs with the action's variables in the
+    // environment, so the helper only sees this scenario's inputs.
+    const cleanEnv = (): NodeJS.ProcessEnv =>
+      Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_GH_|GH_TOKEN$|GITHUB_(TOKEN|EVENT_NAME|REPOSITORY)$|PR_NUMBER$|RUN_URL$)/.test(key)),
+      )
     const result = spawnSync(process.execPath, [script], {
       encoding: "utf8",
       env: {
-        ...process.env,
+        ...cleanEnv(),
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         PROOF_COMMENT: "true",
         PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,

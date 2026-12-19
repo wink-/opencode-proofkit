@@ -152,6 +152,10 @@ const scenarios: Scenario[] = [
 ]
 
 type Action = { Run: { name: string } } | { Manifest: {} }
+// The self-proof runs this suite inside the action, with the action's own PROOF_* variables in the
+// environment. Each scenario starts from a clean copy, so only its own inputs reach the script.
+const cleanEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_BUN_|GITHUB_OUTPUT$)/.test(key)))
 type Reply =
   | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stdout: string; stderr: string }
   | {
@@ -239,7 +243,7 @@ const actionHost = host<App, Action, Reply, Snap>({
       const result = spawnSync("bash", [script], {
         encoding: "utf8",
         env: {
-          ...process.env,
+          ...cleanEnv(),
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
           PROOF_ACTION_PATH: actionRoot,
           GITHUB_OUTPUT: outputFile,
