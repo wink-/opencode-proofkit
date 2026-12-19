@@ -7,6 +7,8 @@ export type TearFailure = {
   // The steps tear kept after shrinking; `unshrunkSteps` is how many the failing run executed.
   steps: string[]
   unshrunkSteps?: number
+  // Id of the test the failure came from; failures are listed per file, not per test.
+  test?: string
 }
 export type TearResult = {
   file: string
@@ -63,6 +65,7 @@ export function parseTearOutput(
       message: [failure.kind?.name, failure.kind?.message].filter(Boolean).join(": ") || "failed",
       replay: `tear test ${target} --test ${test.testId} --replay ${failure.replayToken ?? ""}`.trimEnd(),
       steps: (failure.steps ?? []).map((step) => `${(step.index ?? 0) + 1}. ${JSON.stringify(step.step)} -> ${JSON.stringify(step.reply)}`),
+      test: test.testId ?? target,
       ...(failure.unshrunkSteps === undefined ? {} : { unshrunkSteps: failure.unshrunkSteps }),
     })),
   )

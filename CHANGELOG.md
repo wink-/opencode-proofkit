@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- JUnit XML export of the proof report: `bun run proof --junit <path>` writes one flat suite per tear test
+  file and per strobe bench (one skipped placeholder when a check was not assessed). Passing tests carry their
+  run counts, failing ones their failure messages, shrunk steps and replay commands, and a strobe bench is a
+  pass, a failure (`worse`), an error (`unclear`, `refused`, `error`) or skipped. Everything is escaped, and
+  raw tool output stays out. The verdict and exit code do not change; exit code 3 means only the XML could
+  not be written.
+- GitHub Action: `junit` input (default `false`) writes `proof.junit.xml` beside the proof card, and the
+  `junit` output carries its path. The example and self-proof workflows enable it and upload the file with
+  the card.
+
+### Changed
+
+- `bun run release:check` accepts an `Unreleased` changelog section when no release tag is given (the branch
+  check). With a tag (`--tag` or `GITHUB_REF_NAME`) the section is still an error.
+- Each tear failure in `proof.json` carries the id of the test it came from (`test`).
+
 ## [0.1.1] - 2026-12-19
 
 ### Added

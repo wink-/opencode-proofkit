@@ -22,6 +22,12 @@ writeFileSync(
     "FAKE_BUN_VERDICT=${FAKE_BUN_VERDICT-PARTIAL}",
     "if [ -n \"$FAKE_BUN_VERDICT\" ]; then printf '%s\\n' \"$FAKE_BUN_VERDICT: fake proof summary\"; fi",
     "printf '%s\\n' 'card: fake'",
+    "junit=",
+    "while [ $# -gt 0 ]; do if [ \"$1\" = --junit ]; then junit=$2; fi; shift; done",
+    "if [ -n \"$junit\" ]; then",
+    "  if [ \"${FAKE_BUN_JUNIT_FAIL:-}\" = 1 ]; then printf '%s\\n' \"junit error: could not write $junit\" >&2",
+    "  else printf 'junit: %s\\n' \"/fake/$junit\"; fi",
+    "fi",
     "exit \"${FAKE_BUN_EXIT:-0}\"",
     "",
   ].join("\n"),
@@ -48,13 +54,16 @@ type Scenario = {
   expectedOutputs: string
 }
 
+const cli = join(actionRoot, "src", "cli.ts")
+const outputs = (verdict: string, code: number, junit = "") => `verdict=${verdict}\nexit-code=${code}\njunit=${junit}\n`
+
 const scenarios: Scenario[] = [
   {
     name: "defaults",
-    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedArgs: [cli, "--dir", "."],
     expectedCode: 0,
     expectedVerdict: "partial",
-    expectedOutputs: "verdict=partial\nexit-code=0\n",
+    expectedOutputs: outputs("partial", 0),
   },
   {
     name: "all-options",
@@ -64,9 +73,10 @@ const scenarios: Scenario[] = [
       PROOF_RUNS: "25",
       PROOF_SKIP_TEAR: "true",
       PROOF_SKIP_STROBE: "TRUE",
+      PROOF_JUNIT: "true",
     },
     expectedArgs: [
-      join(actionRoot, "src", "cli.ts"),
+      cli,
       "--dir",
       "packages/app",
       "--base",
@@ -75,34 +85,53 @@ const scenarios: Scenario[] = [
       "25",
       "--skip-tear",
       "--skip-strobe",
+      "--junit",
+      "proof.junit.xml",
     ],
     expectedCode: 0,
     expectedVerdict: "partial",
-    expectedOutputs: "verdict=partial\nexit-code=0\n",
+    expectedOutputs: outputs("partial", 0, "/fake/proof.junit.xml"),
   },
   {
     name: "no-base-wins",
     env: { PROOF_BASE: "origin/main", PROOF_NO_BASE: "true" },
-    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", ".", "--no-base"],
+    expectedArgs: [cli, "--dir", ".", "--no-base"],
     expectedCode: 0,
     expectedVerdict: "partial",
-    expectedOutputs: "verdict=partial\nexit-code=0\n",
+    expectedOutputs: outputs("partial", 0),
   },
   {
     name: "failed-verdict",
     env: { FAKE_BUN_EXIT: "1", FAKE_BUN_VERDICT: "FAILED" },
-    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedArgs: [cli, "--dir", "."],
     expectedCode: 1,
     expectedVerdict: "failed",
-    expectedOutputs: "verdict=failed\nexit-code=1\n",
+    expectedOutputs: outputs("failed", 1),
   },
   {
     name: "unknown-verdict",
     env: { FAKE_BUN_VERDICT: "" },
-    expectedArgs: [join(actionRoot, "src", "cli.ts"), "--dir", "."],
+    expectedArgs: [cli, "--dir", "."],
     expectedCode: 0,
     expectedVerdict: "unknown",
-    expectedOutputs: "verdict=unknown\nexit-code=0\n",
+    expectedOutputs: outputs("unknown", 0),
+  },
+  {
+    name: "junit-enabled",
+    env: { PROOF_JUNIT: "TRUE" },
+    expectedArgs: [cli, "--dir", ".", "--junit", "proof.junit.xml"],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0, "/fake/proof.junit.xml"),
+  },
+  {
+    // The CLI cannot write the XML: it exits 3 and prints "junit error:", so the junit output stays empty.
+    name: "junit-write-failed",
+    env: { PROOF_JUNIT: "true", FAKE_BUN_EXIT: "3", FAKE_BUN_JUNIT_FAIL: "1" },
+    expectedArgs: [cli, "--dir", ".", "--junit", "proof.junit.xml"],
+    expectedCode: 3,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 3),
   },
   {
     name: "invalid-boolean",
@@ -112,11 +141,23 @@ const scenarios: Scenario[] = [
     expectedVerdict: "",
     expectedOutputs: "",
   },
+  {
+    name: "invalid-junit-boolean",
+    env: { PROOF_JUNIT: "maybe" },
+    expectedArgs: [],
+    expectedCode: 2,
+    expectedVerdict: "",
+    expectedOutputs: "",
+  },
 ]
 
 type Action = { Run: { name: string } } | { Manifest: {} }
+// The self-proof runs this suite inside the action, with the action's own PROOF_* variables in the
+// environment. Each scenario starts from a clean copy, so only its own inputs reach the script.
+const cleanEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_BUN_|GITHUB_OUTPUT$)/.test(key)))
 type Reply =
-  | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stderr: string }
+  | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stdout: string; stderr: string }
   | {
       kind: "manifest"
       name: string
@@ -144,6 +185,11 @@ type Reply =
       commentStepIf: string
       commentStepRun: string
       commentToken: string
+      proofStepJunit: string
+      exampleJunit: boolean
+      exampleUploadsJunit: boolean
+      selfProofJunit: boolean
+      selfProofUploadsJunit: boolean
     }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -183,6 +229,11 @@ const actionHost = host<App, Action, Reply, Snap>({
         commentStepIf: String(comment?.if ?? ""),
         commentStepRun: String(comment?.run ?? ""),
         commentToken: String((comment?.env as Record<string, string> | undefined)?.GH_TOKEN ?? ""),
+        proofStepJunit: String((proof?.env as Record<string, string> | undefined)?.PROOF_JUNIT ?? ""),
+        exampleJunit: example.includes("junit: true"),
+        exampleUploadsJunit: example.includes("proof.junit.xml"),
+        selfProofJunit: selfProof.includes("junit: true"),
+        selfProofUploadsJunit: selfProof.includes("proof.junit.xml"),
       }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Run.name)!
@@ -192,7 +243,7 @@ const actionHost = host<App, Action, Reply, Snap>({
       const result = spawnSync("bash", [script], {
         encoding: "utf8",
         env: {
-          ...process.env,
+          ...cleanEnv(),
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
           PROOF_ACTION_PATH: actionRoot,
           GITHUB_OUTPUT: outputFile,
@@ -208,6 +259,7 @@ const actionHost = host<App, Action, Reply, Snap>({
         code: result.status,
         args,
         outputs,
+        stdout: result.stdout,
         stderr: result.stderr,
       }
     }
@@ -241,6 +293,7 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
           "bun_version",
           "comment",
           "directory",
+          "junit",
           "no_base",
           "runs",
           "skip_strobe",
@@ -256,14 +309,17 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.inputDefaults["bun_version"], "bun_version default").toEqual("1.4.5")
         expect(reply.inputDefaults["comment"], "comment default").toEqual("false")
         expect(reply.inputDefaults["token"], "token default").toEqual("")
-        expect(reply.outputs, "action outputs").toEqual(["exit-code", "verdict"])
+        expect(reply.inputDefaults["junit"], "junit default").toEqual("false")
+        expect(reply.outputs, "action outputs").toEqual(["exit-code", "junit", "verdict"])
         expect(reply.outputValues, "action output values").toEqual([
           "${{ steps.proof.outputs.verdict }}",
           "${{ steps.proof.outputs.exit-code }}",
+          "${{ steps.proof.outputs.junit }}",
         ])
         expect(reply.steps, "composite step count").toEqual(4)
         expect(reply.installCommand, "install command").toEqual("bun install --frozen-lockfile")
         expect(reply.runStepId, "proof step id").toEqual("proof")
+        expect(reply.proofStepJunit, "proof step receives the junit input").toEqual("${{ inputs.junit }}")
         expect(reply.commentStepId, "comment step id").toEqual("comment")
         expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
         expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
@@ -273,6 +329,8 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.exampleAlways, "example uploads on failure").toEqual(true)
         expect(reply.exampleComments, "example enables comments").toEqual(true)
         expect(reply.exampleCommentPermission, "example grants pull-requests write").toEqual(true)
+        expect(reply.exampleJunit, "example enables the JUnit export").toEqual(true)
+        expect(reply.exampleUploadsJunit, "example uploads the JUnit XML").toEqual(true)
         expect(reply.selfProofLocal, "self-proof uses the local action").toEqual(true)
         expect(reply.selfProofPermissions, "self-proof has read-only contents permission").toEqual(true)
         expect(reply.selfProofSummary, "self-proof writes a job summary").toEqual(true)
@@ -280,6 +338,8 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.selfProofAlways, "self-proof uploads on failure").toEqual(true)
         expect(reply.selfProofComments, "self-proof enables comments").toEqual(true)
         expect(reply.selfProofCommentPermission, "self-proof grants pull-requests write").toEqual(true)
+        expect(reply.selfProofJunit, "self-proof enables the JUnit export").toEqual(true)
+        expect(reply.selfProofUploadsJunit, "self-proof uploads the JUnit XML").toEqual(true)
       } else {
         const scenario = scenarios.find((item) => item.name === reply.name)!
         expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)
@@ -287,6 +347,11 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.outputs, `${reply.name}: outputs`).toEqual(scenario.expectedOutputs)
         if (scenario.name === "invalid-boolean") {
           expect(reply.stderr.includes("invalid boolean input 'maybe'"), `${reply.name}: error message`).toEqual(true)
+        }
+        if (scenario.name === "junit-write-failed") {
+          // The script echoes the CLI's output, error line included, and must not read that line as the path.
+          expect(reply.stdout.includes("junit error: could not write proof.junit.xml"), `${reply.name}: CLI error is echoed`).toEqual(true)
+          expect(reply.outputs.endsWith("junit=\n"), `${reply.name}: no path after a failed export`).toEqual(true)
         }
       }
     })

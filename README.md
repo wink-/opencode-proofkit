@@ -44,8 +44,21 @@ apply to it.
 
 - **In OpenCode:** type `/proof` in a session. The agent can also call `proofkit_proof`, `proofkit_tear`, and
   `proofkit_strobe` directly.
-- **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]`.
-  Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or unproven.
+- **Command line:** `bun run proof [--dir <repo>] [--base <ref> | --no-base] [--skip-strobe] [--skip-tear] [--runs <n>]
+  [--junit <path>]`. Exit code 0 for passed or partial, 1 for failed, 2 for inconclusive or unproven, 3 when
+  `--junit` was given and the XML could not be written.
+- **JUnit XML:** with `--junit <path>` the same report is also written as JUnit XML, for test reporters and
+  dashboards. A relative path is taken from the repository being checked, so the file sits beside `PROOF.md`
+  and `proof.json`. The file holds one suite per tear test file and per strobe bench, and nothing else:
+  - A tear test is one case: a pass with `runs`, `passed`, `failed` and `steps` counts in its output, a
+    `<failure>` with the failure messages, shrunk steps and replay commands when runs failed, `<skipped>` when
+    it has no runs. A file where tear could not report results is one `<error>`.
+  - A strobe bench is one case: `better` and `same` pass (a warned bench passes and keeps its warning rows),
+    `worse` is a `<failure>`, and `unclear`, `refused` and `error` are `<error>`. Its status, mode, base and
+    experiment are suite properties.
+  - A check that was not assessed (skipped on request, or nothing to run) is one `<skipped>` case that says why.
+  - Only structured results are written, escaped; tear/strobe `detail` (raw tool output) is not. The verdict
+    does not depend on the export.
 - **The agent that runs the fix loop must be allowed to edit.** The session's agent decides who fixes a
   failure; an agent whose permissions deny `edit` can only delegate.
 
@@ -73,6 +86,7 @@ jobs:
         with:
           directory: .
           comment: true
+          junit: true
           # base: origin/main   # omit for origin/HEAD, origin/main, main, master detection
       - name: Upload proof card
         if: always()
@@ -82,16 +96,23 @@ jobs:
           path: |
             PROOF.md
             proof.json
+            proof.junit.xml
           if-no-files-found: warn
 ```
 
 Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_base` (default `false`; forces
 `--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`),
-`bun_version` (default `1.4.5`), `comment` (default `false`), and `token` (optional; defaults to
-`github.token`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`, or `unknown`) and
-`exit-code` (0, 1, or 2). The action step exits with the proof CLI code; use `if: always()` on later steps that
-upload artifacts, write a summary, or post a comment. A complete caller workflow is in
-[`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of `@main` for reproducible CI.
+`bun_version` (default `1.4.5`), `comment` (default `false`), `token` (optional; defaults to `github.token`),
+and `junit` (default `false`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`, or
+`unknown`), `exit-code` (0, 1, 2, or 3 when the JUnit export failed), and `junit` (the absolute path of
+`proof.junit.xml` when the `junit` input is true, empty otherwise). The action step exits with the proof CLI
+code; use `if: always()` on later steps that upload artifacts, write a summary, or post a comment. A complete
+caller workflow is in [`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of
+`@main` for reproducible CI.
+
+With `junit: true` the action runs the CLI with `--junit proof.junit.xml`, so the file lands beside the card in
+the repository that was checked, and exposes that path as the `junit` output. Upload it with the card, or hand
+the path to a JUnit test reporter.
 
 When `comment: true`, the action posts or updates one sticky PR comment containing the verdict, headline,
 key stats, workflow-run link, and a short card excerpt. The caller workflow must grant
@@ -102,24 +123,26 @@ too. Reruns update the same comment through a hidden marker instead of adding du
 ## Release workflow
 
 Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on pushed `v*`
-tags:
+tags, and [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1) was released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
-   latest released `CHANGELOG.md` heading, that the changelog section/link exists and no `Unreleased` section
-   remains, that the package exports resolve and the local plugin metadata agrees, and that the tag is
-   `v<version>`.
+   latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
+   resolve and the local plugin metadata agrees, and that the tag is `v<version>`.
 2. `bun run check` and `bun run test` run.
 3. The matching changelog section becomes the GitHub Release notes, and `gh release create --verify-tag`
    creates the release with `contents: write`.
 
-`workflow_dispatch` with a `tag` input validates the same checks but creates no release. Do not create a `v0.1.1`
-tag or release until the release is approved; this repository currently documents `v0.1.0` as the existing
-release.
+`workflow_dispatch` with a `tag` input validates the same checks but creates no release.
+
+The preflight has two modes. Without a tag it is the branch check and passes while an `## [Unreleased]` section
+sits at the top of the changelog, which is where work in progress goes. With a tag (`--tag`, or
+`GITHUB_REF_NAME` on a tag push) the checkout must be exactly that release, so an `Unreleased` section fails the
+check: move it into a `## [<version>] - <date>` heading before tagging.
 
 This repository runs its own action on pull requests and pushes to `main` in
 [`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`), posting a sticky
-PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`/`proof.json` as the `proof-card`
-artifact.
+PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`, `proof.json` and `proof.junit.xml`
+(`junit: true`) as the `proof-card` artifact.
 
 ## Verdicts
 
@@ -198,12 +221,18 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 17 tests, 50/50 runs each (850/850), about 31 s |
+| `bun run test` | 18 tests, 50/50 runs each (900/900), about 32 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` | exit 0; outputs `verdict=partial`, `exit-code=0`; card `PARTIAL` |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 22 model tests, 1100/1100 runs (5 fixture tests + 17 in `tests/`) |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 23 model tests, 1150/1150 runs (5 fixture tests + 18 in `tests/`) |
+| same with `--junit proof.junit.xml` | `PARTIAL`, exit 0; `proof.junit.xml` beside the card parses: 24 suites, 24 cases (23 tear passes with run counts that sum to the 1150 runs, 1 skipped strobe placeholder), 0 failures, 0 errors, 10.6 KB |
+| `bun run proof --dir <scratch repo> --junit out/proof.junit.xml` on a failing, a passing and a broken tear test | `FAILED`, exit 1; the XML has `<failure>` on the failing test with its message, step and replay command, `<error>` for the file tear could not read, the passing test with counts, and a skipped strobe placeholder; `out/` was created |
+| same with `--junit <a regular file>/proof.junit.xml` | exit 3 and `junit error: could not write …` on stderr; card and verdict unchanged |
+| `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=<scratch repo>` and `PROOF_JUNIT=true`, run from another directory | exit 1 (`FAILED`); outputs `verdict=failed`, `exit-code=1`, `junit=<scratch repo>/proof.junit.xml` beside the card. With `PROOF_JUNIT=false`: `junit=` empty |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.1, tag not checked, with `## [Unreleased]` at the top of `CHANGELOG.md` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.1] heading before tagging v0.1.1` |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -224,7 +253,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | Command | Result |
 |---|---|
 | `bun run check` with 2.6.4 types | passed |
-| `bun run test` with 2.6.4 types | 17 tests, 50/50 runs each (850/850) |
+| `bun run test` with 2.6.4 types | 18 tests, 50/50 runs each (900/900) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
 | Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
@@ -273,7 +302,8 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
   `opencode_console` MCP server fails to authenticate in the host (401, `needs_auth`). Harmless, but noisy.
 - **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
-  recorded/synthetic output, CLI argument parsing, card rendering, git base detection, file discovery, the three
+  recorded/synthetic output, CLI argument parsing, card rendering, JUnit XML rendering and escaping, git base
+  detection, file discovery, release preflight, the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
   the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, and embedded-host helpers (timeouts,
@@ -299,18 +329,19 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `src/runner.ts` | Child processes, tool binaries, git |
 | `src/tear.ts`, `src/strobe.ts` | Run one tear target / one strobe bench and read the result |
 | `src/proof.ts` | Finds checks, runs them, decides the verdict, renders the card |
+| `src/junit.ts` | Renders the report as JUnit XML (`--junit`) and writes it beside the card |
 | `src/tools.ts` | The three agent tools |
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
-| `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, and the GitHub Action |
+| `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, JUnit XML, release preflight, and the GitHub Action |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
-| `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card |
-| `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict` and `exit-code` |
+| `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card and `proof.junit.xml` |
+| `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict`, `exit-code`, and `junit` |
 | `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, card excerpt; safe skips |
 | `src/release-check.ts` | Release preflight: package/changelog/plugin metadata/tag consistency and notes extraction |
 | `.github/workflows/release.yml` | Tag-driven release: preflight, check/test, GitHub Release from the changelog section |
 | `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |
-| `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`/`proof.json` |
+| `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`, `proof.json` and `proof.junit.xml` |
 | `CHANGELOG.md` | Release notes for v0.1.0 and later |
 | `.opencode/plugins/proofkit/` | Local auto-discovery wrapper re-exporting `src/plugin.ts` (`server.ts` and its `package.json`) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |

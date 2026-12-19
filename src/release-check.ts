@@ -1,6 +1,8 @@
 // Release preflight: package version, changelog section/link, plugin package metadata, and optional tag.
 //   bun src/release-check.ts [--tag v0.1.1] [--root <dir>] [--json] [--notes]
 // Exits 0 when the checkout is releasable, 1 when a check fails, 2 on a usage error.
+// Without a tag this is the branch check: an `Unreleased` changelog section is fine then. With a tag
+// (--tag or GITHUB_REF_NAME) the checkout must be exactly that release, Unreleased section included.
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -102,6 +104,15 @@ export function checkRelease(options: Options = {}): ReleaseCheck {
     }
   }
 
+  // The tag being validated: --tag wins, else GITHUB_REF_NAME, else none (the branch check).
+  const rawTag =
+    options.tag === undefined
+      ? (process.env.GITHUB_REF_NAME ?? "").trim()
+      : options.tag === null
+        ? ""
+        : options.tag.trim()
+  const tag = rawTag ? rawTag.replace(/^refs\/tags\//, "") : null
+
   // The local auto-discovery wrapper's manifest must agree with the package name/version when present.
   const localPath = join(root, ".opencode/plugins/proofkit/package.json")
   if (existsSync(localPath)) {
@@ -131,8 +142,9 @@ export function checkRelease(options: Options = {}): ReleaseCheck {
     if (version && !headings.some((heading) => heading.version === version)) {
       errors.push(`CHANGELOG.md has no [${version}] section`)
     }
-    if (headings.some((heading) => heading.version === "Unreleased")) {
-      errors.push("CHANGELOG.md still has an Unreleased section; move it into the release heading before tagging")
+    // In-progress work may sit under Unreleased until a release is cut from this checkout.
+    if (tag && headings.some((heading) => heading.version === "Unreleased")) {
+      errors.push(`CHANGELOG.md still has an Unreleased section; move it into the [${version ?? "release"}] heading before tagging ${tag}`)
     }
     if (version) {
       const link = new RegExp(`^\\[${escapeRegExp(version)}\\]:\\s+(\\S+)\\s*$`, "m").exec(text)
@@ -147,13 +159,6 @@ export function checkRelease(options: Options = {}): ReleaseCheck {
     }
   }
 
-  const rawTag =
-    options.tag === undefined
-      ? (process.env.GITHUB_REF_NAME ?? "").trim()
-      : options.tag === null
-        ? ""
-        : options.tag.trim()
-  const tag = rawTag ? rawTag.replace(/^refs\/tags\//, "") : null
   if (tag) {
     if (!TAG.test(tag)) errors.push(`tag ${JSON.stringify(tag)} is not v<semver>`)
     else if (version && tag !== `v${version}`) errors.push(`tag ${tag} does not match package version ${version}`)
@@ -170,8 +175,9 @@ function help(): string {
     "       GITHUB_REF_NAME=<vX.Y.Z> bun src/release-check.ts",
     "",
     "Checks that package.json is semver and matches CHANGELOG.md's latest released heading, that the",
-    "changelog has the version section/link and no Unreleased section, that package exports resolve, that",
-    "the local plugin metadata agrees with package.json, and that an optional tag is v<version>.",
+    "changelog has the version section and link, that package exports resolve, that the local plugin",
+    "metadata agrees with package.json, and that an optional tag is v<version>. Without a tag an",
+    "Unreleased changelog section is allowed; with a tag (--tag or GITHUB_REF_NAME) it is an error.",
     "With --notes, prints the matching changelog section as release notes (errors still go to stderr).",
   ].join("\n")
 }

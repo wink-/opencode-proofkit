@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Composite-action entry for proofkit. Installs nothing itself; action.yml installs this repository's
-# dependencies with Bun first. Writes `verdict` and `exit-code` to GITHUB_OUTPUT and exits with the CLI code.
+# dependencies with Bun first. Writes `verdict`, `exit-code` and `junit` to GITHUB_OUTPUT and exits with
+# the CLI code.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -34,6 +35,9 @@ fi
 if is_true "${PROOF_SKIP_STROBE:-}"; then
   args+=(--skip-strobe)
 fi
+if is_true "${PROOF_JUNIT:-}"; then
+  args+=(--junit proof.junit.xml)
+fi
 
 set +e
 output=$(bun "$ACTION_ROOT/src/cli.ts" "${args[@]}" 2>&1)
@@ -43,14 +47,18 @@ set -e
 printf '%s\n' "$output"
 verdict=$(printf '%s\n' "$output" | sed -n 's/^\([A-Z][A-Z]*\):.*/\1/p' | head -1 | tr '[:upper:]' '[:lower:]')
 verdict=${verdict:-unknown}
+# The path the CLI wrote the JUnit XML to: empty when the junit input is false or the export failed
+# (the CLI reports a failed export as "junit error:", which the `junit: ` pattern does not match).
+junit=$(printf '%s\n' "$output" | sed -n 's/^junit: //p' | head -1)
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
     printf 'verdict=%s\n' "$verdict"
     printf 'exit-code=%s\n' "$code"
+    printf 'junit=%s\n' "$junit"
   } >> "$GITHUB_OUTPUT"
 else
-  printf 'verdict=%s\nexit-code=%s\n' "$verdict" "$code"
+  printf 'verdict=%s\nexit-code=%s\njunit=%s\n' "$verdict" "$code" "$junit"
 fi
 
 exit "$code"

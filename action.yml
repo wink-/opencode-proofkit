@@ -42,14 +42,21 @@ inputs:
     description: "GitHub token for the PR comment. Defaults to github.token. Fork PRs have read-only tokens; permission failures skip the comment."
     required: false
     default: ""
+  junit:
+    description: "Also write the results as JUnit XML to proof.junit.xml and expose its path in the junit output."
+    required: false
+    default: "false"
 
 outputs:
   verdict:
     description: "Proof verdict: passed, failed, partial, inconclusive, unproven, or unknown."
     value: ${{ steps.proof.outputs.verdict }}
   exit-code:
-    description: "Proof CLI exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven."
+    description: "Proof CLI exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven, 3 JUnit export failed."
     value: ${{ steps.proof.outputs.exit-code }}
+  junit:
+    description: "Absolute path of proof.junit.xml when the junit input is true; empty otherwise."
+    value: ${{ steps.proof.outputs.junit }}
 
 runs:
   using: "composite"
@@ -74,6 +81,7 @@ runs:
         PROOF_RUNS: ${{ inputs.runs }}
         PROOF_SKIP_TEAR: ${{ inputs.skip_tear }}
         PROOF_SKIP_STROBE: ${{ inputs.skip_strobe }}
+        PROOF_JUNIT: ${{ inputs.junit }}
         PROOF_ACTION_PATH: ${{ github.action_path }}
       run: 'bash "${{ github.action_path }}/scripts/action-proof.sh"'
 
