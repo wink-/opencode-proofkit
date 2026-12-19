@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
 import localPlugin from "../.opencode/plugins/proofkit/server"
 import plugin from "../src/plugin"
@@ -13,7 +14,7 @@ type CommandDef = {
 }
 type PromptInput = { sessionID?: string; delivery?: string; text?: string; [key: string]: unknown }
 
-type Action = { Setup: {} } | { Command: {} }
+type Action = { Setup: {} } | { Command: {} } | { Manifest: {} }
 type Reply =
   | {
       kind: "setup"
@@ -32,6 +33,15 @@ type Reply =
       locationCardExists: boolean
       sessionLookups: string[]
       cardText: string
+    }
+  | {
+      kind: "manifest"
+      name: string
+      version: string
+      exports: Record<string, string>
+      files: string[]
+      dependencies: Record<string, string>
+      private: boolean | undefined
     }
 type App = {
   root: string
@@ -88,6 +98,24 @@ const pluginHost = host<App, Action, Reply, Snap>({
         commandNames: app.commands.map((command) => command.name),
         commandDescription: app.commands[0]?.description,
       }
+    } else if ("Manifest" in action) {
+      const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as {
+        name: string
+        version: string
+        exports: Record<string, string>
+        files: string[]
+        dependencies: Record<string, string>
+        private?: boolean
+      }
+      reply = {
+        kind: "manifest",
+        name: manifest.name,
+        version: manifest.version,
+        exports: manifest.exports,
+        files: manifest.files,
+        dependencies: manifest.dependencies,
+        private: manifest.private,
+      }
     } else {
       const command = app.commands[0]
       if (!command) throw new Error("proof command was not registered")
@@ -121,7 +149,7 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
   maxSteps: 6,
   hosts: { plugin: pluginHost },
   state: () => ({ calls: 0 }),
-  choices: () => [choice<Action>({ Setup: {} }), choice<Action>({ Command: {} })],
+  choices: () => [choice<Action>({ Setup: {} }), choice<Action>({ Command: {} }), choice<Action>({ Manifest: {} })],
   act(w, action) {
     w.state.calls += 1
     w.hosts.plugin.send(action)
@@ -136,6 +164,17 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
         expect(reply.commandDescription, "proof command description").toEqual(
           "Run the model tests and the perf comparison, write PROOF.md, and report the verdict",
         )
+      } else if (reply.kind === "manifest") {
+        expect(reply.name, "package name").toEqual("proofkit")
+        expect(reply.version, "package version").toEqual("0.1.0")
+        expect(Object.keys(reply.exports).sort(), "package exports").toEqual([".", "./server"])
+        expect(reply.exports["."], "root export").toEqual("./src/plugin.ts")
+        expect(reply.exports["./server"], "server export").toEqual("./src/plugin.ts")
+        expect(reply.files.includes("src"), "runtime files include src").toEqual(true)
+        expect(reply.private, "package is publishable").toEqual(undefined)
+        expect(reply.dependencies["@opencode/plugin"], "plugin dependency").toEqual("2.6.4")
+        expect(reply.dependencies["@opencode/schema"], "schema dependency").toEqual("2.6.4")
+        expect(reply.dependencies["@opencode/sdk"], "sdk dependency").toEqual("2.6.4")
       } else {
         expect(reply.sessionLookups.at(-1), "command reads the session").toEqual("s1")
         expect(reply.prompt.sessionID, "prompt session").toEqual("s1")

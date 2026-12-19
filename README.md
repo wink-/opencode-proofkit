@@ -11,9 +11,11 @@ MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK change
 
 ## Install
 
-Requirements: OpenCode V2 with a plugin API compatible with `@opencode/plugin` 2.6.3, Bun 1.4.5+ on `PATH` for
+Requirements: OpenCode V2 with a plugin API compatible with `@opencode/plugin` 2.6.4, Bun 1.4.5+ on `PATH` for
 the CLI and the tear/strobe tools, and git. Tested on Linux arm64 and Windows 11. If Bun is missing, `/proof`
-reports an actionable error instead of running the checks.
+reports an actionable error instead of running the checks. proofkit is server-only: it exports the server parts
+`.` and `./server`, with no `./gui-experimental` or `./tui` part, so the OpenCode 2.6.4 GUI contract 1.22 does not
+apply to it.
 
 - **OpenCode from GitHub (one line):**
 
@@ -115,7 +117,7 @@ a test whose library is not there yet would fail the whole-tree proof of a fresh
 
 ## Verified on Linux (arm64), Dec 18–19 2026
 
-Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, OpenCode 2.6.3. The first pass had no
+Ubuntu 26.04.1 LTS on an Oracle VPS (2 logical CPUs, KVM), Bun 1.4.5, OpenCode 2.6.3 and 2.6.4. The first pass had no
 credentials or model configured; the live-model rows below used the stored Z.AI Coding Plan credential through
 `PROOFKIT_IMPORT` (secrets were not logged). A fresh checkout with `bun install` (338 packages):
 
@@ -128,7 +130,7 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
 | `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 19 model tests, 950/950 runs (5 fixture tests + 14 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
-| `opencode auth export` (CLI 2.6.3) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
+| `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
 | `PROOFKIT_IMPORT=opencode PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run embed` | exit 1 after ~60 s: `model zai-coding-plan/glm-5.4 is not available to the embedded host` because the z.ai key was not imported |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run embed` | exit 0, 8.6 s: `session.execution.succeeded`, reply `OK`, cost 0, tokens `{input: 6643, output: 2, reasoning: 13}` |
@@ -137,6 +139,20 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan bun run embed` (no model named) | script exit 0 but session `failed` in 8.0 s: default was `opencode/gemini-helium`, `AI.Error: Spend limit exhausted`; no assistant text |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan bun run host-check spikes/repos/camelcase` (no model named) | `/proof` still wrote `PARTIAL`; agent run `session.execution.failed` in 15.6 s, no text |
 | Isolated OpenCode 2.6.3 server + plugin from `main` | `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed inside the server with `camelcase.tear.ts: pass (50/50 runs passed)` |
+
+### OpenCode 2.6.4 upgrade check, Dec 19 2026
+
+Dependencies bumped from `@opencode/*` 2.6.3 to **2.6.4**; the server plugin surface is unchanged. proofkit has no
+GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions do not apply; server
+`CommandDefinition` remains `name`/`description`/`execute`.
+
+| Command | Result |
+|---|---|
+| `bun run check` with 2.6.4 types | passed |
+| `bun run test` with 2.6.4 types | 14 tests, 50/50 runs each (700/700) |
+| `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
+| `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
+| Isolated OpenCode **2.6.4** server + package plugin | see the install check below |
 | `bun run models` / `bun run agents-check` | 10 free models on `opencode` / 7 agents |
 
 The strobe comparisons on the 2-core VM took 10–29 s and returned `same (±2%) (warned)` in some runs and
@@ -169,6 +185,10 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 - **The host's default model is whatever its catalog offers right then.** See "An embedded host has no
   credentials" above for how an imported credential changes it a few seconds later. On this Linux host the
   no-model default was `opencode/gemini-helium` and failed with `Spend limit exhausted`; name `PROOFKIT_MODEL`.
+- **OpenCode 2.6.4 GUI contract 1.22 does not apply to proofkit.** proofkit exports only the server parts `.`
+  and `./server`; it has no `./gui-experimental` or `./tui` part, so the new GUI slots/menus, shaders, storage,
+  registries, and Desktop scoped `Commands.Run` permissions are not used. The host refactors in 2.6.4 are
+  desktop plugin-host internals; the server `CommandDefinition` remains `name`/`description`/`execute`.
 - **`PROOFKIT_IMPORT` must name every integration you need.** `opencode` imports the account sign-in and unlocks
   `opencode-go`/Console, but the separate `zai-coding-plan` key must be imported by name for z.ai models. Without
   it a named z.ai model waits 60 s and fails with `model ... is not available to the embedded host`.
@@ -180,11 +200,11 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
   recorded/synthetic output, CLI argument parsing, card rendering, git base detection, file discovery, the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
-  `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, and embedded-host
-  helpers (timeouts, settling, model waits, execution/quiet events, credential filtering) without real
-  credentials or models. Live `runTear`/`runStrobeBench` success is covered by `tools-check` and the OpenCode
-  server smoke above; the real-model `embed`/`events-check`/`host-check` runs are manual diagnostics, not tear
-  tests. Tests do not cover spawning `opencode auth export`.
+  `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
+  the 2.6.4 dependency pin, and embedded-host helpers (timeouts, settling, model waits, execution/quiet events,
+  credential filtering) without real credentials or models. Live `runTear`/`runStrobeBench` success is covered by
+  `tools-check` and the OpenCode server smoke above; the real-model `embed`/`events-check`/`host-check` runs are
+  manual diagnostics, not tear tests. Tests do not cover spawning `opencode auth export`.
 - **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
   `%LOCALAPPDATA%\strobe\builds\` on Windows (on Linux, `~/.local/share/strobe/builds/`) and registers it as a git
   worktree of the repository; experiments are kept under the same directory's `experiments/`.
