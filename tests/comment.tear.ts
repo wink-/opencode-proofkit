@@ -104,7 +104,8 @@ const scenarios: Scenario[] = [
   // A custom token acts as its own login; the Actions bot's comment is not its own.
   { name: "custom-login", login: "alice", comments: `111\t${BOT}\tBot\n222\talice\tUser`, calls: ["PATCH 222"], result: "updated" },
   { name: "custom-login-foreign-bot-only", login: "alice", comments: `111\t${BOT}\tBot`, calls: ["POST comments"], result: "posted" },
-  // A GitHub App installation token cannot read its login: bot-written marker comments are tried newest first.
+  // The Actions token and GitHub App installation tokens cannot read their login: bot-written marker
+  // comments are tried newest first.
   {
     name: "app-token-newest-bot",
     login: "",

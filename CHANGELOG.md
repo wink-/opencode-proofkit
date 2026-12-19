@@ -11,9 +11,9 @@ All notable changes to this project are documented here. The format follows
 - Sticky PR comment: only a comment written by the same identity is updated. A hidden marker in the body used
   to be enough to pick the comment, so a marker in someone else's comment (on purpose, or by quoting the
   bot's comment) got edited in place of the bot's, or, when GitHub refused, kept the bot's comment from
-  appearing at all. Now the lookup needs the token's own login, falls back to bot-written comments for a
-  GitHub App installation token that cannot read its login, skips a comment GitHub refuses or that has
-  vanished, and posts a new comment only when there is none of its own.
+  appearing at all. Now the lookup needs the token's own login, or, for the Actions token and GitHub App
+  installation tokens, which cannot read their login, a bot-written comment, newest first. It skips a
+  comment GitHub refuses or that has vanished, and posts a new comment only when there is none of its own.
 - Sticky PR comment: text from the repository could leave its place. A line of `~~~` in a failure message or
   in tool output closed the card excerpt, and a bench file name with a pipe, a backtick or link syntax broke
   the results table. The excerpt now sits in a fence one character longer than any run of tildes in it, with

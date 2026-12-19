@@ -163,8 +163,8 @@ function markerComments(repo: string, pr: string, env: NodeJS.ProcessEnv): Marke
   })
 }
 
-// The login the token acts as, or null when the token cannot read it: a GitHub App installation token
-// cannot call GET /user, while the Actions token, a personal access token and a user-to-server token can.
+// The login the token acts as, or null when the token cannot read it. The Actions token and GitHub App
+// installation tokens cannot call GET /user; a personal access token or a user-to-server token can.
 function ownLogin(env: NodeJS.ProcessEnv): string | null {
   const result = gh(["api", "user", "--jq", ".login"], env)
   const login = result.status === 0 ? result.stdout.trim() : ""
