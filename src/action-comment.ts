@@ -59,14 +59,20 @@ function isReport(value: unknown): value is ProofReport {
   )
 }
 
+// The files `.proofkitignore` left out, as a note for a results cell; nothing when there are none.
+function leftOutNote(ignored: string[] | undefined): string {
+  return ignored?.length ? `, ${ignored.length} left out by \`.proofkitignore\`` : ""
+}
+
 function tearCell(report: ProofReport): string {
   if (report.tear.skipped) return "skipped on request"
   const files = report.tear.files
-  if (files.length === 0) return "not assessed"
+  const leftOut = report.ignored?.tear
+  if (files.length === 0) return leftOut?.length ? `not assessed: ${leftOut.length} left out by \`.proofkitignore\`` : "not assessed"
   const runs = files.reduce((sum, file) => sum + file.tests.reduce((total, test) => total + test.runs, 0), 0)
   const passed = files.reduce((sum, file) => sum + file.tests.reduce((total, test) => total + test.passed, 0), 0)
   const failed = runs - passed
-  return `${files.length} file${files.length === 1 ? "" : "s"}, ${passed}/${runs} runs passed${failed ? `, ${failed} failed` : ""}`
+  return `${files.length} file${files.length === 1 ? "" : "s"}, ${passed}/${runs} runs passed${failed ? `, ${failed} failed` : ""}${leftOutNote(leftOut)}`
 }
 
 // Text from the repository as one table cell: a code span whose delimiter is longer than any run of
@@ -81,10 +87,15 @@ export function cell(text: string): string {
 function strobeCell(report: ProofReport): string {
   if (report.strobe.skipped) return "skipped on request"
   if (!report.strobe.configured) return "not assessed"
-  if (report.strobe.files.length === 0) return "not assessed (no bench files)"
-  return report.strobe.files
-    .map((file) => `${cell(String(file.file))}: ${STROBE_STATUSES.has(file.status) ? file.status : "unknown"}${file.warned ? " (warned)" : ""}`)
-    .join("; ")
+  const leftOut = report.ignored?.benches
+  if (report.strobe.files.length === 0) {
+    return leftOut?.length ? `not assessed: ${leftOut.length} left out by \`.proofkitignore\`` : "not assessed (no bench files)"
+  }
+  return (
+    report.strobe.files
+      .map((file) => `${cell(String(file.file))}: ${STROBE_STATUSES.has(file.status) ? file.status : "unknown"}${file.warned ? " (warned)" : ""}`)
+      .join("; ") + leftOutNote(leftOut)
+  )
 }
 
 // A link only for a plain http(s) address: in a link target anything else could end the link early.

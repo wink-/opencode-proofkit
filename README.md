@@ -95,10 +95,24 @@ vendor
   `!` negation (list what to leave out, not what to keep), `..`, a second leading `/`, a backslash, and an
   unclosed `[` or `{`.
 
-Dot-directories and `node_modules` are never scanned, with or without the file. A file that is left out
-counts as absent: when nothing is left, the verdict is `UNPROVEN` with the usual explanation. The file does
-not touch `strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file
-they are given: `.proofkitignore` decides what a proof covers, not what can be run.
+Dot-directories and `node_modules` are never scanned, with or without the file. The file does not touch
+`strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file they are
+given: `.proofkitignore` decides what a proof covers, not what can be run.
+
+The report and the card say what was left out, so a reader can tell "none" from "not run":
+
+- `proof.json` gains an `ignored` field with the tear tests and benches that were not run, as sorted paths
+  relative to the root: `{ "tear": ["slow.tear.ts"], "benches": [] }`. It is additive and appears only when
+  something was left out, so a report without it is what earlier versions wrote and `schema` stays 1.
+- The card counts the files under **Context** (`- Left out by .proofkitignore: 2 model test files, 1 bench
+  file`) and names them in the section of their check. A line names at most 20 files and counts the rest,
+  with a pointer to `proof.json`.
+- When every file of a kind was left out, the section says `Not assessed: every *.tear.ts file (3) is left
+  out by .proofkitignore: …` rather than that none was found, and so do the verdict's summary line, the JUnit
+  placeholder and the sticky comment's cell.
+- The verdict rules do not change: with nothing left to run the verdict is `UNPROVEN`, explained that way. A
+  skip on request, or a missing `strobe.json`, is still the stated reason where it applies (those alone keep
+  the check from running); the left-out files are named after it.
 
 ## GitHub Action
 
@@ -332,7 +346,11 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `discoverChecks` on this repository, without and with a `.proofkitignore` holding `spikes/repos/**` | 24 tear files and 2 benches, 4 of the tests under `spikes/repos`; then 20 and 0, none under `spikes/repos`. With a third line `!keep` added: it throws `.proofkitignore line 3: `!` negation is not supported: …` |
 | a scratch repository with three passing tear tests, `fast.tear.ts`, `slow.tear.ts` and `vendor/deep/vendored.tear.ts`, through `bun src/cli.ts --dir` | no file: the card covers all three, `PARTIAL`, exit 0. `slow.tear.ts`: the other two. `vendor/`, and `vendor`: `fast` and `slow`. `fast.tear.ts` and `vendor/`: `slow` alone. `**/*.tear.ts`: `UNPROVEN`, exit 2. A second line `!fast.tear.ts`: exit 1, ``error: .proofkitignore line 2: `!` negation is not supported: …``, one line, no card written |
 | the same scratch repository through `bash scripts/action-proof.sh` | `**`: exit 2, `verdict=unproven`, `exit-code=2`; the refused line: exit 1, `verdict=unknown`, `exit-code=1`, with the `error:` line in the step log |
-| `tests/ignore.tear.ts`, 39 scenarios | the rules (27 texts: what each leaves out, or what it refuses and on which line), discovery over 8 trees, a whole proof with everything left out (with and without `strobe.json`), the real CLI on a refused line, and the path form on every platform. Seven rules removed one at a time (a directory on the way, the trailing slash, `..`, `!`, discovery itself, the POSIX form, the one-line error) each fail a scenario |
+| `tests/ignore.tear.ts`, 40 scenarios | the rules (27 texts: what each leaves out, or what it refuses and on which line), discovery over 8 trees (what is covered and what `ignored` says was left out), three whole proofs with nothing to run (everything left out, benches left out next to a `strobe.json`, and nothing to ignore), the real CLI on a refused line, and the path form on every platform. Seven rules removed one at a time (a directory on the way, the trailing slash, `..`, `!`, discovery itself, the POSIX form, the one-line error) each fail a scenario |
+| a scratch repository with three passing tear tests and one bench, and a `.proofkitignore` of `slow.tear.ts`, `vendor/` and `perf/`, through `bun src/cli.ts --dir --junit` | `PARTIAL`, exit 0. Context: `- Left out by .proofkitignore: 2 model test files, 1 bench file`. Model tests: `2 files (*.tear.ts) left out by .proofkitignore, not run: slow.tear.ts, vendor/v.tear.ts.` then the one that ran. Performance: `Not assessed: This project has no strobe.json.`, then `1 file (*.bench.ts) left out by .proofkitignore, not run: perf/big.bench.ts.` `proof.json` has `ignored: { tear: [slow.tear.ts, vendor/v.tear.ts], benches: [perf/big.bench.ts] }`. The comment's cell: `1 file, 50/50 runs passed, 2 left out by .proofkitignore` |
+| the same with `**/*.tear.ts` and `**/*.bench.ts` | `UNPROVEN`, exit 2: `Nothing was checked: every model test is left out by .proofkitignore (3 files) and this project has no strobe bench.` Model tests: `Not assessed: every *.tear.ts file (3) is left out by .proofkitignore: fast.tear.ts, slow.tear.ts, vendor/v.tear.ts.` The JUnit placeholder: `Not assessed: every *.tear.ts file (3) is left out by .proofkitignore.` |
+| the same card, JUnit and comment changes with one removed at a time (seven: the section's wording, the Context count, the summary, the JUnit placeholder, the comment's note, the only-when-something-was-left-out rule, the cap of 20) | each removal fails a scenario |
+| `discoverChecks` on this repository, which has no `.proofkitignore` | 24 tear files and 2 benches, `ignored` empty; the report and the card are as before |
 | `bun run release:check` | `Release preflight: ok`, package 0.1.5, tag not checked (the branch check) |
 | `bun run release:check -- --tag v0.1.5` | `Release preflight: ok`, tag v0.1.5 |
 | `bun run release:check -- --tag v0.1.4` | failed, exit 1: `tag v0.1.4 does not match package version 0.1.5` |

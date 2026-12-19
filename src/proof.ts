@@ -17,9 +17,15 @@ export type ProofReport = {
   // guessing from the project's files why nothing ran.
   tear: { status: TearStatus; files: TearResult[]; skipped: boolean }
   strobe: { status: StrobeStatus; configured: boolean; files: StrobeResult[]; skipped: boolean }
+  // Set only when `.proofkitignore` left files out: the tear tests and benches the proof did not run, as
+  // sorted paths relative to the repository root with `/`. Additive and optional, so `schema` stays 1 and
+  // a report without it is exactly what earlier versions wrote.
+  ignored?: Ignored
   verdict: Verdict
   summary: string
 }
+
+export type Ignored = { tear: string[]; benches: string[] }
 
 export type ProofOptions = {
   directory: string
@@ -45,13 +51,19 @@ function* walk(root: string): Generator<string> {
 }
 
 // Test and bench files under root, as absolute paths in sorted order. Dot-directories, node_modules and .git
-// are skipped, and so is whatever `.proofkitignore` at the root leaves out. An invalid line there throws,
-// before anything is run.
-export function discoverChecks(root: string): { tear: string[]; benches: string[] } {
+// are skipped, and so is whatever `.proofkitignore` at the root leaves out; those come back separately, under
+// `ignored`, so a card can say what was left out instead of that nothing was found. An invalid line there
+// throws, before anything is run.
+export function discoverChecks(root: string): { tear: string[]; benches: string[]; ignored: Ignored } {
   const rules = loadIgnore(root)
   const files = [...walk(root)].sort()
-  const kept = rules.length === 0 ? files : files.filter((file) => !isIgnored(rules, posixPath(relative(root, file))))
-  return { tear: kept.filter(isTearTarget), benches: kept.filter(isBench) }
+  const leftOut: string[] = []
+  const kept = files.filter((file) => {
+    if (rules.length === 0 || !isIgnored(rules, posixPath(relative(root, file)))) return true
+    leftOut.push(file)
+    return false
+  })
+  return { tear: kept.filter(isTearTarget), benches: kept.filter(isBench), ignored: { tear: leftOut.filter(isTearTarget), benches: leftOut.filter(isBench) } }
 }
 
 // The path with `/` as its only separator: the form `.proofkitignore` patterns are written in, whichever
@@ -77,21 +89,39 @@ const SUMMARIES: Record<Exclude<Verdict, "unproven">, string> = {
   inconclusive: "Nothing failed, but a check could not reach a decision.",
 }
 
-// Why a check is missing from a card: because it was left out, or because the project has none.
+// Why a check is missing from a card, in the order the card's sections state it: skipped on request, then
+// (for strobe) no `strobe.json`, then `.proofkitignore` left every file out, then the project has none. The
+// last is news about the project; the others are about this run.
+type Coverage = Pick<ProofReport, "tear" | "strobe" | "ignored">
+
+const count = (files: number) => `${files} file${files === 1 ? "" : "s"}`
+
 const MISSING = {
-  tear: (skipped: boolean) => (skipped ? "the model tests were skipped on request" : "this project has no tear tests"),
-  strobe: (skipped: boolean) => (skipped ? "the performance comparison was skipped on request" : "this project has no strobe bench"),
+  tear: ({ tear, ignored }: Coverage) =>
+    tear.skipped
+      ? "the model tests were skipped on request"
+      : ignored?.tear.length
+        ? `every model test is left out by \`.proofkitignore\` (${count(ignored.tear.length)})`
+        : "this project has no tear tests",
+  strobe: ({ strobe, ignored }: Coverage) =>
+    strobe.skipped
+      ? "the performance comparison was skipped on request"
+      : !strobe.configured
+        ? "this project has no strobe bench"
+        : ignored?.benches.length
+          ? `every strobe bench is left out by \`.proofkitignore\` (${count(ignored.benches.length)})`
+          : "this project has no strobe bench",
 }
 
-export function summarize(verdict: Verdict, report: Pick<ProofReport, "tear" | "strobe">): string {
+export function summarize(verdict: Verdict, report: Coverage): string {
   if (verdict !== "unproven") return SUMMARIES[verdict]
-  return `Nothing was checked: ${MISSING.tear(report.tear.skipped)} and ${MISSING.strobe(report.strobe.skipped)}.`
+  return `Nothing was checked: ${MISSING.tear(report)} and ${MISSING.strobe(report)}.`
 }
 
 export async function proof(options: ProofOptions): Promise<ProofReport> {
   const { directory, runs } = options
   const root = git(directory, "rev-parse", "--show-toplevel") ?? directory
-  const { tear: tearTargets, benches: benchTargets } = discoverChecks(root)
+  const { tear: tearTargets, benches: benchTargets, ignored: leftOut } = discoverChecks(root)
   const base = options.base === undefined ? defaultBase(root) : options.base
 
   const tearFiles = options.skipTear ? [] : tearTargets
@@ -115,9 +145,16 @@ export async function proof(options: ProofOptions): Promise<ProofReport> {
   const strobeStatus: StrobeStatus = deriveStrobeStatus(configured, strobeResults)
 
   const verdict = deriveVerdict(tearStatus, strobeStatus)
+  // What `.proofkitignore` left out, relative to the root. Carried only when it is something: a report
+  // without it is what earlier versions wrote.
+  const ignored: Ignored = {
+    tear: leftOut.tear.map((file) => posixPath(relative(root, file))),
+    benches: leftOut.benches.map((file) => posixPath(relative(root, file))),
+  }
   const checks = {
     tear: { status: tearStatus, files: tearResults, skipped: Boolean(options.skipTear) },
     strobe: { status: strobeStatus, configured, files: strobeResults, skipped: Boolean(options.skipStrobe) },
+    ...(ignored.tear.length || ignored.benches.length ? { ignored } : {}),
   }
   return {
     schema: 1,
@@ -153,6 +190,22 @@ export function deriveVerdict(tear: TearStatus, strobe: StrobeStatus): Verdict {
   return "partial"
 }
 
+// How many left-out files a card names on one line; the rest are counted, with a pointer to `proof.json`.
+const LISTED = 20
+
+const named = (files: number, kind: string) => `${files} ${kind} file${files === 1 ? "" : "s"}`
+
+// One line about the files `.proofkitignore` left out of a check, or null when there are none. `every`
+// says they were all the files of that kind, so that the check was not assessed because of them.
+function leftOut(kind: string, files: string[], every: boolean): string | null {
+  if (!files.length) return null
+  const listed = files.slice(0, LISTED).map((file) => `\`${file}\``).join(", ")
+  const more = files.length > LISTED ? `, and ${files.length - LISTED} more, all under \`ignored\` in \`proof.json\`` : ""
+  return every
+    ? `Not assessed: every ${kind} file (${files.length}) is left out by \`.proofkitignore\`: ${listed}${more}.`
+    : `${count(files.length)} (${kind}) left out by \`.proofkitignore\`, not run: ${listed}${more}.`
+}
+
 export function renderCard(report: ProofReport): string {
   const { repo, tear, strobe } = report
   const out: string[] = []
@@ -166,10 +219,22 @@ export function renderCard(report: ProofReport): string {
   out.push(`- Base for the performance comparison: ${repo.base ? `\`${repo.base}\`` : "none found"}`)
   out.push(`- Generated ${report.generatedAt}`)
 
+  // What `.proofkitignore` left out is said where the reader looks for the check, and counted here.
+  const leftOutTear = report.ignored?.tear ?? []
+  const leftOutBenches = report.ignored?.benches ?? []
+  const leftOutParts = [
+    ...(leftOutTear.length ? [named(leftOutTear.length, "model test")] : []),
+    ...(leftOutBenches.length ? [named(leftOutBenches.length, "bench")] : []),
+  ]
+  if (leftOutParts.length) out.push(`- Left out by \`.proofkitignore\`: ${leftOutParts.join(", ")}`)
+
   out.push("", "## Model tests", "")
-  if (tear.files.length === 0) {
+  const everyTearLeftOut = tear.files.length === 0 && !tear.skipped && leftOutTear.length > 0
+  if (tear.files.length === 0 && !everyTearLeftOut) {
     out.push(tear.skipped ? "Not assessed: the model tests were skipped on request." : "Not assessed: no `*.tear.ts` test was found.")
   }
+  const tearLeftOut = leftOut("`*.tear.ts`", leftOutTear, everyTearLeftOut)
+  if (tearLeftOut) out.push(tearLeftOut)
   for (const file of tear.files) {
     out.push(`- \`${file.file}\`: ${file.status === "pass" ? "**passed**" : `**${file.status}**`} ${describeTear(file)}`)
     for (const failure of file.failures) {
@@ -186,13 +251,16 @@ export function renderCard(report: ProofReport): string {
 
   out.push("", "## Performance", "")
   const noConfig = "This project has no `strobe.json`. To add a bench: `bunx @hona/strobe init --target lib`."
+  const everyBenchLeftOut = strobe.files.length === 0 && !strobe.skipped && strobe.configured && leftOutBenches.length > 0
   if (strobe.skipped) {
     out.push("Not assessed: the performance comparison was skipped on request.", ...(strobe.configured ? [] : [noConfig]))
   } else if (!strobe.configured) {
     out.push(`Not assessed: ${noConfig}`)
-  } else if (strobe.files.length === 0) {
+  } else if (strobe.files.length === 0 && !everyBenchLeftOut) {
     out.push("Not assessed: `strobe.json` exists but no `*.bench.ts` file was found.")
   }
+  const benchLeftOut = leftOut("`*.bench.ts`", leftOutBenches, everyBenchLeftOut)
+  if (benchLeftOut) out.push(benchLeftOut)
   for (const file of strobe.files) {
     const label = file.mode === "compare" ? `working tree against \`${report.repo.base}\`` : "the working tree against itself (A/A)"
     const open = file.experiment

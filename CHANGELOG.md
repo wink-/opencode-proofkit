@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- The report and the card say what `.proofkitignore` left out, so a reader can tell "none" from "not run".
+  `proof.json` gains an additive `ignored` field with the tear tests and benches that were not run, as sorted
+  paths relative to the root; it appears only when something was left out, so `schema` stays 1 and a report
+  without it is what earlier versions wrote. The card counts the files under Context and names them in the
+  section of their check (at most 20 on a line, the rest counted). When every file of a kind was left out,
+  the section, the summary line, the JUnit placeholder and the sticky comment's results cell say that
+  instead of that none was found. The verdict rules are unchanged: with nothing left to run the verdict is
+  `unproven`, explained that way. A skip on request, or a missing `strobe.json`, is still the stated reason
+  where it applies.
+
 ## [0.1.5] - 2026-12-19
 
 ### Added
