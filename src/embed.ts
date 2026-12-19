@@ -1,7 +1,7 @@
 // Embeds opencode in-process and runs one headless prompt.
 // Usage: bun src/embed.ts ["your prompt"]
-//   PROOFKIT_MODEL=providerID/modelID  pick a model (unset: your default)
-//   PROOFKIT_IMPORT=opencode,...       give the host the CLI's stored credentials for these integrations
+//   PROOFKIT_MODEL=providerID/modelID  pick a model (recommended; unset: the host's default)
+//   PROOFKIT_IMPORT=opencode,zai-coding-plan  give the host the CLI's stored credentials for these integrations
 //   PROOFKIT_PASS=1                    register the local plugin (default: none)
 //   PROOFKIT_LOG=info|debug            raise log verbosity (default warn)
 //   PROOFKIT_TIMEOUT_MS=<n>            how long to wait for the reply (default 240000)
