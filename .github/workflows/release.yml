@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to validate, for example v0.1.5. workflow_dispatch validates only and creates no release."
+        description: "Tag to validate, for example v0.1.6. workflow_dispatch validates only and creates no release."
         required: true
         type: string
 

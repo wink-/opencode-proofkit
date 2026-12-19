@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.1.6] - 2026-12-19
 
 ### Added
 
@@ -15,8 +15,9 @@ All notable changes to this project are documented here. The format follows
   section of their check (at most 20 on a line, the rest counted). When every file of a kind was left out,
   the section, the summary line, the JUnit placeholder and the sticky comment's results cell say that
   instead of that none was found. The verdict rules are unchanged: with nothing left to run the verdict is
-  `unproven`, explained that way. A skip on request, or a missing `strobe.json`, is still the stated reason
-  where it applies.
+  `unproven`, explained that way. The reasons are stated in one order everywhere, so the summary line, the
+  card's sections and the JUnit placeholder agree: a skip on request, then a missing `strobe.json`, then the
+  ignore file, then none in the project.
 
 ## [0.1.5] - 2026-12-19
 
@@ -163,6 +164,7 @@ All notable changes to this project are documented here. The format follows
   `/proof` and `proofkit_tear`; GitHub Action manifest and invocation-shell tests.
 - See the Linux verification table in `README.md` for exact commands and results.
 
+[0.1.6]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.6
 [0.1.5]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.5
 [0.1.4]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4
 [0.1.3]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3
