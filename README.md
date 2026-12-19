@@ -49,6 +49,12 @@ apply to it.
     "plugins": ["/absolute/path/to/opencode-proofkit"]
   }
   ```
+
+  Use one route or the other for a checkout of this repository. OpenCode loads project plugins from the
+  directory it is started in: with the package installed globally **and** OpenCode started in a checkout that
+  holds `.opencode/plugins/proofkit`, both load under plugin id `proofkit`, and the installed package's plugin
+  ends up `failed` with `Duplicate plugin ID: proofkit`. Keep the package install for other repositories, or
+  take it out of `plugins` while working in the checkout.
 - **Command line only:** `bun install`, then `bun run proof --dir <repo>`.
 
 ## Use
@@ -476,6 +482,11 @@ build in one run from a clean root.
 
 ## Known limits
 
+- **A package install and a checkout's local plugin do not mix.** With package `proofkit` installed globally and
+  OpenCode started in a checkout of this repository, both load under plugin id `proofkit`, and the package's
+  plugin ends up `failed` with `Duplicate plugin ID: proofkit`. Use one route for that checkout, the global
+  package or its auto-discovered local plugin, never both (see Install). Seen on OpenCode 2.6.4 while verifying
+  the released `v0.1.7` tag, in the table above.
 - **A clean change comes out `INCONCLUSIVE` on the Windows desktop.** Strobe decides a large difference in 15–30 s
   but returns "unclear" or "underpowered" when there is no difference, because other processes run on the measured
   CPUs. On the Linux arm64 VM above it returned `same` once and `unclear` on a repeat, always with warnings (VM,

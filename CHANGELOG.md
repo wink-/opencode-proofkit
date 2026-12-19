@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format follows
   runs a proof nor writes a card. An unknown option is still one `error:` line and exit 1, also beside
   `--help`. The entry is a `main(argv, io)` function now, which is what lets a test drive it.
 
+### Changed
+
+- The README records a finding from verifying the released `v0.1.7` tag: with package `proofkit` installed
+  globally and OpenCode started in a checkout of this repository, the installed package and the project-local
+  `.opencode/plugins/proofkit` wrapper both load under plugin id `proofkit`, and the package's plugin ends up
+  `failed` with `Duplicate plugin ID: proofkit`. Use one route or the other for a checkout of this repository.
+
 ## [0.1.7] - 2026-12-19
 
 ### Changed
