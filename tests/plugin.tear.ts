@@ -233,9 +233,9 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
         expect(reply.exports["./server"], "server export").toEqual("./src/plugin.ts")
         expect(reply.files.includes("src"), "runtime files include src").toEqual(true)
         expect(reply.private, "package is publishable").toEqual(undefined)
-        expect(reply.dependencies["@opencode/plugin"], "plugin dependency").toEqual("2.6.4")
-        expect(reply.dependencies["@opencode/schema"], "schema dependency").toEqual("2.6.4")
-        expect(reply.dependencies["@opencode/sdk"], "sdk dependency").toEqual("2.6.4")
+        expect(reply.dependencies["@opencode/plugin"], "plugin dependency").toEqual("2.6.5")
+        expect(reply.dependencies["@opencode/schema"], "schema dependency").toEqual("2.6.5")
+        expect(reply.dependencies["@opencode/sdk"], "sdk dependency").toEqual("2.6.5")
       } else {
         expect(reply.sessionLookups.at(-1), "command reads the session").toEqual("s1")
         expect(reply.prompt.sessionID, "prompt session").toEqual("s1")
