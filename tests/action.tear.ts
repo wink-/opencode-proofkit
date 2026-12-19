@@ -37,6 +37,7 @@ const manifest = yaml.parse(readFileSync(fileURLToPath(new URL("../action.yml", 
   runs: { using: string; steps: Array<Record<string, unknown>> }
 }
 const example = readFileSync(fileURLToPath(new URL("../examples/proof-on-pr.yml", import.meta.url)), "utf8")
+const selfProof = readFileSync(fileURLToPath(new URL("../.github/workflows/proof.yml", import.meta.url)), "utf8")
 
 type Scenario = {
   name: string
@@ -130,6 +131,11 @@ type Reply =
       exampleHasUses: boolean
       exampleUploads: boolean
       exampleAlways: boolean
+      selfProofLocal: boolean
+      selfProofPermissions: boolean
+      selfProofSummary: boolean
+      selfProofUploads: boolean
+      selfProofAlways: boolean
     }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -155,6 +161,11 @@ const actionHost = host<App, Action, Reply, Snap>({
         exampleHasUses: example.includes("uses: wink-/opencode-proofkit@main"),
         exampleUploads: example.includes("actions/upload-artifact@v4") && example.includes("PROOF.md") && example.includes("proof.json"),
         exampleAlways: example.includes("if: always()"),
+        selfProofLocal: selfProof.includes("uses: ./"),
+        selfProofPermissions: selfProof.includes("contents: read"),
+        selfProofSummary: selfProof.includes("GITHUB_STEP_SUMMARY"),
+        selfProofUploads: selfProof.includes("actions/upload-artifact@v4") && selfProof.includes("PROOF.md") && selfProof.includes("proof.json"),
+        selfProofAlways: selfProof.includes("if: always()"),
       }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Run.name)!
@@ -235,6 +246,11 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.exampleHasUses, "example uses the action").toEqual(true)
         expect(reply.exampleUploads, "example uploads the card").toEqual(true)
         expect(reply.exampleAlways, "example uploads on failure").toEqual(true)
+        expect(reply.selfProofLocal, "self-proof uses the local action").toEqual(true)
+        expect(reply.selfProofPermissions, "self-proof has read-only contents permission").toEqual(true)
+        expect(reply.selfProofSummary, "self-proof writes a job summary").toEqual(true)
+        expect(reply.selfProofUploads, "self-proof uploads the card").toEqual(true)
+        expect(reply.selfProofAlways, "self-proof uploads on failure").toEqual(true)
       } else {
         const scenario = scenarios.find((item) => item.name === reply.name)!
         expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)

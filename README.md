@@ -9,7 +9,7 @@ Built on Anomaly's opencode v2 SDK and plugin API, [tear](https://github.com/ano
 model tests) and [strobe](https://github.com/anomalyco/strobe) (statistical performance verdicts). All
 MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors. Current pin:
 `@opencode/plugin`, `@opencode/schema`, and `@opencode/sdk` **2.6.4**. proofkit is server-only, with no GUI/TUI
-part, so the OpenCode 2.6.4 GUI contract 1.22 does not apply.
+part, so the OpenCode 2.6.4 GUI contract 1.22 does not apply. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -89,6 +89,10 @@ Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_bas
 or `unknown`) and `exit-code` (0, 1, or 2). The action step exits with the proof CLI code; use `if: always()` on
 later steps that upload artifacts or write a summary. A complete caller workflow is in
 [`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of `@main` for reproducible CI.
+
+This repository runs its own action on pull requests and pushes to `main` in
+[`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`) and uploading
+`PROOF.md`/`proof.json` as the `proof-card` artifact.
 
 ## Verdicts
 
@@ -273,9 +277,11 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
 | `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, and the GitHub Action |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
+| `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card |
 | `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict` and `exit-code` |
 | `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |
 | `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`/`proof.json` |
+| `CHANGELOG.md` | Release notes for v0.1.0 and later |
 | `.opencode/plugins/proofkit/` | Local auto-discovery wrapper re-exporting `src/plugin.ts` (`server.ts` and its `package.json`) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |
 | `src/embed.ts` | Embed opencode in-process and run one headless prompt |
