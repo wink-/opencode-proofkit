@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows
 - Composite GitHub Action (`action.yml`) with `directory`, `base`, `no_base`, `runs`,
   `skip_tear`, `skip_strobe`, and `bun_version` inputs; `verdict`/`exit-code` outputs; and an
   example pull-request workflow under `examples/`.
+- Self-proof workflow (`.github/workflows/proof.yml`) runs the local action on pull requests and
+  pushes to `main`, summarizes the verdict, and uploads `PROOF.md`/`proof.json`. The first PR run
+  reported `PARTIAL` (exit 0; 16 model tests, 800/800 runs).
 - Tear model tests for proofkit's own verdict logic, parsing, classification, discovery, git
   base detection, tools, host helpers, plugin entry, Bun runtime resolution, and GitHub Action
   manifest/invocation behavior.

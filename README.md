@@ -92,7 +92,8 @@ later steps that upload artifacts or write a summary. A complete caller workflow
 
 This repository runs its own action on pull requests and pushes to `main` in
 [`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`) and uploading
-`PROOF.md`/`proof.json` as the `proof-card` artifact.
+`PROOF.md`/`proof.json` as the `proof-card` artifact. The first PR #9 run reported `PARTIAL` (exit 0; 16 model
+tests, 800/800 runs) and uploaded the card.
 
 ## Verdicts
 
