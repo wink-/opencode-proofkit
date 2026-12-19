@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- `/proof` and the `proofkit_proof` tool report a fault in the setup as such, instead of failing where only the
+  client's error toast would see it. A fault that stops a proof before it has a result (a refused
+  `.proofkitignore` line, a directory that cannot be read) is told to the session once by `/proof`, in one
+  sentence that names what stopped it and says that no verdict was reached and no card was written. The tool
+  fails its call with the same sentence, the way OpenCode's own tools fail for a file that is not there. If the
+  proof ran but `PROOF.md` could not be written, the verdict is still reported and the missing card is said,
+  where it used to be lost with the error. The CLI, the success paths and the verdict rules are unchanged.
+
 ## [0.1.6] - 2026-12-19
 
 ### Added

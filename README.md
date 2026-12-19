@@ -104,7 +104,7 @@ vendor
   `?`, `[…]` and `{a,b}` work as in shell globs. A leading `/` is allowed and means nothing more.
 - Not supported, and an error that stops the proof before anything runs, naming the file and the line:
   `!` negation (list what to leave out, not what to keep), `..`, a second leading `/`, a backslash, and an
-  unclosed `[` or `{`.
+  unclosed `[` or `{`. What each entry point then says is in [When the proof cannot run](#when-the-proof-cannot-run).
 
 Dot-directories and `node_modules` are never scanned, with or without the file. The file does not touch
 `strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file they are
@@ -260,6 +260,21 @@ PR comment (`comment: true`, `pull-requests: write`), and uploading `PROOF.md`, 
 | `PARTIAL` | Something passed; the rest was not assessed | Report it; add nothing unless asked |
 | `INCONCLUSIVE` | Nothing failed, but a check could not reach a decision | Do not change code to force a decision |
 | `UNPROVEN` | Nothing was checked: no tear tests and no strobe bench | Report it; add nothing unless asked |
+
+## When the proof cannot run
+
+A fault in the setup stops a proof before it has a result: a refused [`.proofkitignore`](#ignoring-files) line,
+or a directory that cannot be read. Nothing is checked and no card is written, so no verdict is reported.
+
+- `/proof` tells the session once, in one sentence: what stopped it (the file and the line, or the path), that
+  no verdict was reached and no card was written, and that this is a fault in the setup to fix, not a failing
+  check. It does not send the agent after a failing check.
+- `proofkit_proof` fails its call with the same sentence. That is how a tool says it could not do its job:
+  OpenCode gives the model the sentence, and the call counts as failed. It returns no card and no verdict.
+- The CLI prints the fault as its one `error:` line and exits 1.
+
+If the proof ran but `PROOF.md` could not be written (a read-only directory, say), the verdict stands: `/proof`
+reports it and says that no card is on disk, and `proofkit_proof` returns the card's text with the same notice.
 
 ## What a repository needs
 
@@ -496,6 +511,7 @@ in it. The released tag was checked on both an OpenCode 2.6.4 and an OpenCode 2.
 | `src/ignore.ts` | `.proofkitignore` at the repository root: which tear tests and benches a proof leaves out |
 | `src/junit.ts` | Renders the report as JUnit XML (`--junit`) and writes it beside the card |
 | `src/tools.ts` | The three agent tools |
+| `src/fault.ts` | What `/proof` and `proofkit_proof` say when a proof cannot run, or when its card cannot be written |
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
 | `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, JUnit XML, release preflight, and the GitHub Action |

@@ -1,4 +1,7 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
+import { join } from "node:path"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import type { ProofReport } from "../src/proof"
@@ -29,6 +32,10 @@ type Scenario = {
   tearResult?: TearResult
   strobeResult?: StrobeResult
   baseResult?: string | null
+  // Faults the canned dependencies raise in place of a result.
+  faults?: { proof?: Error; writeProof?: Error }
+  // Run the real `proof` and `writeProof`, with nothing canned, in a temporary directory holding this `.proofkitignore`.
+  real?: { ignore: string }
 }
 
 const scenarios: Record<string, Scenario> = {
@@ -49,6 +56,48 @@ const scenarios: Record<string, Scenario> = {
     sessionDir: null,
     proofReport: sampleReport,
     paths: { card: "/repo/PROOF.md", json: "/repo/proof.json" },
+  },
+  "proof-setup-refused-ignore": {
+    name: "proof-setup-refused-ignore",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "/session",
+    faults: { proof: new Error(".proofkitignore line 3: `!` negation is not supported: list what to leave out, not what to keep") },
+  },
+  "proof-setup-missing-directory": {
+    name: "proof-setup-missing-directory",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "/session",
+    faults: { proof: Object.assign(new Error("ENOENT: no such file or directory, scandir '/session'"), { code: "ENOENT" }) },
+  },
+  "proof-card-not-written": {
+    name: "proof-card-not-written",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "/session",
+    proofReport: sampleReport,
+    faults: { writeProof: new Error("EACCES: permission denied, open '/repo/PROOF.md'") },
+  },
+  "proof-failed-verdict": {
+    name: "proof-failed-verdict",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "/session",
+    proofReport: { ...sampleReport, verdict: "failed", summary: "At least one check failed. See the failing check below." },
+    paths: { card: "/repo/PROOF.md", json: "/repo/proof.json" },
+  },
+  "proof-real-refused-ignore": {
+    name: "proof-real-refused-ignore",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "real",
+    real: { ignore: "# what to leave out\n../outside\n" },
   },
   "tear-pass": {
     name: "tear-pass",
@@ -182,6 +231,11 @@ type Reply = {
   calls: Calls
   toolName: string
   input: unknown
+  // How the call ended: a result, or a rejected promise with what it says.
+  error: null | { tag: string; name: string; message: string }
+  // Whether PROOF.md and proof.json are on disk afterwards; only a real run writes files.
+  cardExists: boolean
+  jsonExists: boolean
 }
 type Action = { Call: { name: string } }
 type App = { replies: Reply[] }
@@ -193,17 +247,22 @@ const toolsHost = host<App, Action, Reply, Snap>({
     const scenario = scenarios[action.Call.name]!
     const calls: Calls = { proof: [], writeProof: [], tear: [], strobe: [], defaultBase: [] }
     const progress: string[] = []
+    // A real run proofs a temporary directory of its own; the canned ones name directories that need not exist.
+    const directory = scenario.real ? mkdtempSync(join(tmpdir(), "proofkit-tools-real-")) : (scenario.sessionDir ?? scenario.hostDir)
+    if (scenario.real) writeFileSync(join(directory, ".proofkitignore"), scenario.real.ignore)
     const sessionDirectories = {
-      get: async () => (scenario.sessionDir === null ? null : { location: { directory: scenario.sessionDir } }),
+      get: async () => (scenario.sessionDir === null ? null : { location: { directory } }),
     }
     const overrides: Partial<ToolDeps> = {
       proof: async (options) => {
         calls.proof.push({ directory: options.directory, base: options.base ?? null })
+        if (scenario.faults?.proof) throw scenario.faults.proof
         if (!scenario.proofReport) throw new Error(`${scenario.name}: proof called unexpectedly`)
         return scenario.proofReport
       },
       writeProof: (report, directory) => {
         calls.writeProof.push({ root: report.repo.root, directory })
+        if (scenario.faults?.writeProof) throw scenario.faults.writeProof
         if (!scenario.paths) throw new Error(`${scenario.name}: writeProof called unexpectedly`)
         return scenario.paths
       },
@@ -224,7 +283,7 @@ const toolsHost = host<App, Action, Reply, Snap>({
     }
     const tools = makeTools(
       { location: { directory: scenario.hostDir }, session: sessionDirectories },
-      overrides,
+      scenario.real ? {} : overrides,
     )
     const tool = scenario.tool === "proof" ? tools.proof : scenario.tool === "tear" ? tools.tear : tools.strobe
     const context = {
@@ -238,14 +297,38 @@ const toolsHost = host<App, Action, Reply, Snap>({
       },
     } as unknown as ToolContext
     const execute = tool.execute as (input: unknown, context: ToolContext) => Promise<{ content?: unknown }>
-    const result = await execute(scenario.input, context)
-    const reply: Reply = {
-      name: scenario.name,
-      content: typeof result.content === "string" ? result.content : String(result.content ?? ""),
-      progress,
-      calls,
-      toolName: tool.name,
-      input: tool.input,
+    let reply: Reply
+    try {
+      const result = await execute(scenario.input, context)
+      reply = {
+        name: scenario.name,
+        content: typeof result.content === "string" ? result.content : String(result.content ?? ""),
+        progress,
+        calls,
+        toolName: tool.name,
+        input: tool.input,
+        error: null,
+        cardExists: existsSync(join(directory, "PROOF.md")),
+        jsonExists: existsSync(join(directory, "proof.json")),
+      }
+    } catch (error) {
+      reply = {
+        name: scenario.name,
+        content: "",
+        progress,
+        calls,
+        toolName: tool.name,
+        input: tool.input,
+        error: {
+          tag: String((error as { _tag?: unknown })._tag ?? ""),
+          name: error instanceof Error ? error.constructor.name : typeof error,
+          message: error instanceof Error ? error.message : String(error),
+        },
+        cardExists: existsSync(join(directory, "PROOF.md")),
+        jsonExists: existsSync(join(directory, "proof.json")),
+      }
+    } finally {
+      if (scenario.real) rmSync(directory, { recursive: true, force: true })
     }
     app.replies.push(reply)
     return reply
@@ -259,8 +342,9 @@ const toolNames = { proof: "proofkit_proof", tear: "proofkit_tear", strobe: "pro
 
 export default test<Action, { calls: number }, { tools: typeof toolsHost }>({
   id: "proofkit-tools",
-  description: "The three agent tools resolve session directories, forward bases, format results, and write proof cards",
-  maxSteps: 14,
+  description:
+    "The three agent tools resolve session directories, forward bases, format results, and write proof cards; a proof that cannot run fails the call as a tool error with no card and no verdict, and a card that cannot be written keeps its verdict",
+  maxSteps: 24,
   hosts: { tools: toolsHost },
   state: () => ({ calls: 0 }),
   choices: () => Object.keys(scenarios).map((name) => choice<Action>({ Call: { name } })),
@@ -300,6 +384,51 @@ export default test<Action, { calls: number }, { tools: typeof toolsHost }>({
         has(reply.content, "Proof card written to /repo/PROOF.md and /repo/proof.json.", `${name}: card paths`)
         has(reply.content, "# Proof card", `${name}: card heading`)
         has(reply.content, "**PARTIAL.** Some checks passed; the others were not assessed.", `${name}: card verdict`)
+      }
+      const noVerdict = (reason: string) =>
+        `The proof could not run: ${reason}. No verdict was reached, no proof card was written and nothing was checked. ` +
+        "This is a fault in the setup, not a failing check: fix what the message names, then run the proof again."
+      if (name === "proof-setup-refused-ignore" || name === "proof-setup-missing-directory") {
+        const reason =
+          name === "proof-setup-refused-ignore"
+            ? ".proofkitignore line 3: `!` negation is not supported: list what to leave out, not what to keep"
+            : "ENOENT: no such file or directory, scandir '/session'"
+        expect(reply.error?.tag, `${name}: the call fails as a tool error`).toEqual("Tool.Error")
+        expect(reply.error?.message, `${name}: the model is told exactly this`).toEqual(noVerdict(reason))
+        expect(reply.content, `${name}: no result content`).toEqual("")
+        expect(reply.calls.writeProof, `${name}: no card is written`).toEqual([])
+        expect(reply.calls.proof, `${name}: proof was asked for once`).toEqual([{ directory: "/session", base: null }])
+      }
+      if (name === "proof-real-refused-ignore") {
+        expect(reply.error?.tag, `${name}: the real proof's fault fails the call as a tool error`).toEqual("Tool.Error")
+        expect(
+          reply.error?.message.startsWith(
+            "The proof could not run: .proofkitignore line 2: a pattern cannot contain `..`: it is already relative to the repository root. ",
+          ),
+          `${name}: the real fault names the file and the line`,
+        ).toEqual(true)
+        expect(
+          reply.error?.message.endsWith("This is a fault in the setup, not a failing check: fix what the message names, then run the proof again."),
+          `${name}: the real fault is called a setup fault, not a failing check`,
+        ).toEqual(true)
+        expect(reply.cardExists, `${name}: no PROOF.md`).toEqual(false)
+        expect(reply.jsonExists, `${name}: no proof.json`).toEqual(false)
+      }
+      if (name === "proof-card-not-written") {
+        expect(reply.error, `${name}: the call does not fail`).toEqual(null)
+        expect(
+          reply.content.startsWith(
+            "Proof card could not be written: EACCES: permission denied, open '/repo/PROOF.md'. The verdict below is the run's; PROOF.md and proof.json are not on disk.\n\n# Proof card\n\n**PARTIAL.** Some checks passed; the others were not assessed.",
+          ),
+          `${name}: the verdict is still returned and the missing card is said`,
+        ).toEqual(true)
+        expect(reply.calls.writeProof, `${name}: the card was attempted once`).toEqual([{ root: "/repo", directory: "/repo" }])
+      }
+      if (name === "proof-failed-verdict") {
+        expect(reply.error, `${name}: a failed proof is a result, not an error`).toEqual(null)
+        has(reply.content, "Proof card written to /repo/PROOF.md and /repo/proof.json.\n\n# Proof card\n\n**FAILED.** At least one check failed.", `${name}: the failed verdict is a card`)
+        lacks(reply.content, "could not run", `${name}: no setup fault is claimed`)
+        lacks(reply.content, "No verdict was reached", `${name}: a verdict was reached`)
       }
       if (name === "tear-pass") {
         expect(reply.calls.tear, `${name}: runTear options`).toEqual([

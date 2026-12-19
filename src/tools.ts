@@ -1,7 +1,9 @@
 import { resolve } from "node:path"
+import { Error as ToolError } from "@opencode/plugin/promise/tool"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import type { Tool } from "@opencode/schema/tool"
-import { defaultBase, proof, renderCard, writeProof } from "./proof"
+import { noVerdict, written } from "./fault"
+import { defaultBase, proof, renderCard, writeProof, type ProofReport } from "./proof"
 import { runStrobeBench } from "./strobe"
 import { runTear } from "./tear"
 
@@ -44,9 +46,22 @@ export function makeTools(host: ToolHost, overrides: Partial<ToolDeps> = {}) {
     input: { type: "object", properties: { base: { type: "string", description: "Git ref to compare performance against; omit for the default branch" } } },
     async execute(input, context) {
       await context.progress?.({ status: "running proofs" })
-      const report = await deps.proof({ directory: await directoryOf(context), base: input.base })
-      const paths = deps.writeProof(report, report.repo.root)
-      return { content: `Proof card written to ${paths.card} and ${paths.json}.\n\n${renderCard(report)}` }
+      let report: ProofReport
+      try {
+        report = await deps.proof({ directory: await directoryOf(context), base: input.base })
+      } catch (error) {
+        // A fault in the setup stopped the proof before it had a result. The call fails with that said
+        // plainly, the way OpenCode's own tools fail for a file that is not there: the model is told this
+        // message and nothing else, and no card claims a verdict.
+        throw new ToolError({ message: noVerdict(error) })
+      }
+      const card = written(() => deps.writeProof(report, report.repo.root))
+      // The proof ran and has its verdict; if only the card could not be written, the card text is still
+      // returned and the missing files are said.
+      const first = card.ok
+        ? `Proof card written to ${card.card} and ${card.json}.`
+        : `Proof card could not be written: ${card.reason}. The verdict below is the run's; PROOF.md and proof.json are not on disk.`
+      return { content: `${first}\n\n${renderCard(report)}` }
     },
   }
 
