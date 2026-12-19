@@ -1,7 +1,8 @@
 // Canonical OpenCode V2 server plugin. The root package exports this as "." and "./server";
 // the local .opencode/plugins/proofkit wrapper re-exports it for in-repo auto-discovery.
 import { Plugin } from "@opencode/plugin"
-import { proof, writeProof } from "./proof"
+import { noVerdict, written } from "./fault"
+import { proof, writeProof, type ProofReport } from "./proof"
 import { makeTools } from "./tools"
 
 export default Plugin.define({
@@ -21,8 +22,22 @@ export default Plugin.define({
           // opened in a subdirectory or worktree while the plugin is loaded at the project root.
           const session = await ctx.session.get({ sessionID }).catch(() => undefined)
           const directory = session?.location.directory ?? ctx.location.directory
-          const report = await proof({ directory })
-          const paths = writeProof(report, report.repo.root)
+          let report: ProofReport
+          try {
+            report = await proof({ directory })
+          } catch (error) {
+            // A fault in the setup (a refused `.proofkitignore` line, a directory that cannot be read) stopped
+            // the proof before it had a result. Hand it to the agent, as the verdict is handed below: a command
+            // that throws reaches only the client's error toast, and leaves the session with nothing.
+            await ctx.session.prompt({
+              ...prompt,
+              sessionID,
+              delivery,
+              text: [prompt.text, "", noVerdict(error)].join("\n"),
+            })
+            return
+          }
+          const card = written(() => writeProof(report, report.repo.root))
           await ctx.session.prompt({
             ...prompt,
             sessionID,
@@ -31,7 +46,11 @@ export default Plugin.define({
               prompt.text,
               "",
               `${report.verdict.toUpperCase()}: ${report.summary}`,
-              `The proof card is at ${paths.card}.`,
+              // The proof ran and has its verdict; if only the card could not be written, the verdict is still
+              // reported and the missing card is said.
+              card.ok
+                ? `The proof card is at ${card.card}.`
+                : `The proof ran, but its card could not be written: ${card.reason}. The verdict above is the run's; no card is on disk.`,
               "What to do next depends on the verdict:",
               "- FAILED: fix the failing check, or hand the fix to an agent that can edit files, then run /proof again.",
               "- INCONCLUSIVE: do not change code to make a check decide. Report the card as it is.",

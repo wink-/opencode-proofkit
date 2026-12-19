@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -14,7 +14,7 @@ type CommandDef = {
 }
 type PromptInput = { sessionID?: string; delivery?: string; text?: string; [key: string]: unknown }
 
-type Action = { Setup: {} } | { Command: {} } | { Manifest: {} }
+type Action = { Setup: {} } | { Command: {} } | { Fault: {} } | { Manifest: {} }
 type Reply =
   | {
       kind: "setup"
@@ -33,6 +33,14 @@ type Reply =
       locationCardExists: boolean
       sessionLookups: string[]
       cardText: string
+    }
+  | {
+      kind: "fault"
+      prompt: PromptInput
+      promptCount: number
+      threw: string | null
+      cardExists: boolean
+      jsonExists: boolean
     }
   | {
       kind: "manifest"
@@ -116,6 +124,32 @@ const pluginHost = host<App, Action, Reply, Snap>({
         dependencies: manifest.dependencies,
         private: manifest.private,
       }
+    } else if ("Fault" in action) {
+      const command = app.commands[0]
+      if (!command) throw new Error("proof command was not registered")
+      // A `.proofkitignore` line that is refused stops the proof before anything runs. Whatever an earlier
+      // action wrote is cleared first, so that "no card" is about this run.
+      const ignore = join(app.sessionRoot, ".proofkitignore")
+      rmSync(join(app.sessionRoot, "PROOF.md"), { force: true })
+      rmSync(join(app.sessionRoot, "proof.json"), { force: true })
+      writeFileSync(ignore, "# what to leave out\n!keep-me\n")
+      const before = app.prompts.length
+      let threw: string | null = null
+      try {
+        await command.execute({ sessionID: "s1", prompt: { text: "/proof" }, delivery: "steer" })
+      } catch (error) {
+        threw = error instanceof Error ? error.message : String(error)
+      } finally {
+        rmSync(ignore, { force: true })
+      }
+      reply = {
+        kind: "fault",
+        prompt: app.prompts.at(-1) ?? {},
+        promptCount: app.prompts.length - before,
+        threw,
+        cardExists: existsSync(join(app.sessionRoot, "PROOF.md")),
+        jsonExists: existsSync(join(app.sessionRoot, "proof.json")),
+      }
     } else {
       const command = app.commands[0]
       if (!command) throw new Error("proof command was not registered")
@@ -145,11 +179,17 @@ const pluginHost = host<App, Action, Reply, Snap>({
 
 export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
   id: "proofkit-plugin-entry",
-  description: "The canonical plugin entry and local wrapper register the proof command and three tools and write the card",
-  maxSteps: 6,
+  description:
+    "The canonical plugin entry and local wrapper register the proof command and three tools and write the card; a refused .proofkitignore line is told to the session once, with no card and no verdict",
+  maxSteps: 8,
   hosts: { plugin: pluginHost },
   state: () => ({ calls: 0 }),
-  choices: () => [choice<Action>({ Setup: {} }), choice<Action>({ Command: {} }), choice<Action>({ Manifest: {} })],
+  choices: () => [
+    choice<Action>({ Setup: {} }),
+    choice<Action>({ Command: {} }),
+    choice<Action>({ Fault: {} }),
+    choice<Action>({ Manifest: {} }),
+  ],
   act(w, action) {
     w.state.calls += 1
     w.hosts.plugin.send(action)
@@ -164,6 +204,27 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
         expect(reply.commandDescription, "proof command description").toEqual(
           "Run the model tests and the perf comparison, write PROOF.md, and report the verdict",
         )
+      } else if (reply.kind === "fault") {
+        expect(reply.threw, "a setup fault does not fail the command").toEqual(null)
+        expect(reply.promptCount, "the session is told once").toEqual(1)
+        expect(reply.prompt.sessionID, "prompt session").toEqual("s1")
+        expect(reply.prompt.delivery, "prompt delivery").toEqual("steer")
+        const text = String(reply.prompt.text ?? "")
+        expect(
+          text.startsWith("/proof\n\nThe proof could not run: .proofkitignore line 2: `!` negation is not supported: list what to leave out, not what to keep."),
+          "prompt names the fault, the file and the line",
+        ).toEqual(true)
+        expect(text.includes("No verdict was reached, no proof card was written and nothing was checked."), "prompt says there is no verdict and no card").toEqual(true)
+        expect(
+          text.includes("This is a fault in the setup, not a failing check: fix what the message names, then run the proof again."),
+          "prompt says what to do",
+        ).toEqual(true)
+        for (const verdict of ["FAILED", "PASSED", "PARTIAL", "INCONCLUSIVE", "UNPROVEN"])
+          expect(text.includes(verdict), `prompt claims no verdict (${verdict})`).toEqual(false)
+        expect(text.includes("fix the failing check"), "prompt does not send the agent after a failing check").toEqual(false)
+        expect(text.includes("The proof card is at"), "prompt does not point at a card").toEqual(false)
+        expect(reply.cardExists, "no PROOF.md").toEqual(false)
+        expect(reply.jsonExists, "no proof.json").toEqual(false)
       } else if (reply.kind === "manifest") {
         expect(reply.name, "package name").toEqual("proofkit")
         expect(reply.version, "package version").toEqual("0.1.6")
