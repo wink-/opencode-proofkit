@@ -166,7 +166,7 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
         )
       } else if (reply.kind === "manifest") {
         expect(reply.name, "package name").toEqual("proofkit")
-        expect(reply.version, "package version").toEqual("0.1.4")
+        expect(reply.version, "package version").toEqual("0.1.5")
         expect(Object.keys(reply.exports).sort(), "package exports").toEqual([".", "./server"])
         expect(reply.exports["."], "root export").toEqual("./src/plugin.ts")
         expect(reply.exports["./server"], "server export").toEqual("./src/plugin.ts")

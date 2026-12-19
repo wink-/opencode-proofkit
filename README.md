@@ -195,8 +195,9 @@ error in the comment step is reported and skipped; it never fails the job.
 
 Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on pushed `v*`
 tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1),
-[`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2) and
-[`v0.1.3`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3) were released this way:
+[`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2),
+[`v0.1.3`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3) and
+[`v0.1.4`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4) were released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
    latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
@@ -332,15 +333,15 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | a scratch repository with three passing tear tests, `fast.tear.ts`, `slow.tear.ts` and `vendor/deep/vendored.tear.ts`, through `bun src/cli.ts --dir` | no file: the card covers all three, `PARTIAL`, exit 0. `slow.tear.ts`: the other two. `vendor/`, and `vendor`: `fast` and `slow`. `fast.tear.ts` and `vendor/`: `slow` alone. `**/*.tear.ts`: `UNPROVEN`, exit 2. A second line `!fast.tear.ts`: exit 1, ``error: .proofkitignore line 2: `!` negation is not supported: …``, one line, no card written |
 | the same scratch repository through `bash scripts/action-proof.sh` | `**`: exit 2, `verdict=unproven`, `exit-code=2`; the refused line: exit 1, `verdict=unknown`, `exit-code=1`, with the `error:` line in the step log |
 | `tests/ignore.tear.ts`, 39 scenarios | the rules (27 texts: what each leaves out, or what it refuses and on which line), discovery over 8 trees, a whole proof with everything left out (with and without `strobe.json`), the real CLI on a refused line, and the path form on every platform. Seven rules removed one at a time (a directory on the way, the trailing slash, `..`, `!`, discovery itself, the POSIX form, the one-line error) each fail a scenario |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.4, tag not checked (the branch check) |
-| `bun run release:check -- --tag v0.1.4` | `Release preflight: ok`, tag v0.1.4 |
-| `bun run release:check -- --tag v0.1.3` | failed, exit 1: `tag v0.1.3 does not match package version 0.1.4` |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.4` |
-| `bun src/release-check.ts --tag v0.1.4 --notes` | the `[0.1.4]` section and nothing else: its four Fixed entries (the sticky comment's ownership, fence and table, and verdict-gate fixes, and the action script's `%25` annotation escaping), without link definitions or any `Unreleased` text |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.5, tag not checked (the branch check) |
+| `bun run release:check -- --tag v0.1.5` | `Release preflight: ok`, tag v0.1.5 |
+| `bun run release:check -- --tag v0.1.4` | failed, exit 1: `tag v0.1.4 does not match package version 0.1.5` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.5` |
+| `bun src/release-check.ts --tag v0.1.5 --notes` | the `[0.1.5]` section and nothing else: its Added entry (`.proofkitignore`) and its Changed entry (the command line's one `error:` line for a setup fault), without link definitions, any other version heading or any `Unreleased` text |
 | `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
-| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.4`, `GITHUB_REF_NAME=v0.1.4`) | ok, tag v0.1.4; with `refs/tags/v0.1.3` instead it fails with the tag mismatch |
-| `GITHUB_REF_NAME=v0.1.4 bun run release:check`, nothing else set | ok, tag v0.1.4: a bare ref name still names a tag |
-| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.4] heading before tagging v0.1.4`; then ok, exit 0 |
+| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.5`, `GITHUB_REF_NAME=v0.1.5`) | ok, tag v0.1.5; with `refs/tags/v0.1.4` instead it fails with the tag mismatch |
+| `GITHUB_REF_NAME=v0.1.5 bun run release:check`, nothing else set | ok, tag v0.1.5: a bare ref name still names a tag |
+| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.5] heading before tagging v0.1.5`; then ok, exit 0 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
