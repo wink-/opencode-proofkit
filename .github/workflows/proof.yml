@@ -47,3 +47,29 @@ jobs:
             proof.json
             proof.junit.xml
           if-no-files-found: warn
+
+      # LAB PROBE: does GitHub report JUnit results natively from an .xml-named artifact?
+      - name: Probe upload test results (artifact named after the file)
+        if: always()
+        env:
+          JUNIT_PATH: ${{ steps.proof.outputs.junit }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe-a" "$RUNNER_TEMP/probe-b"
+          cp "$JUNIT_PATH" "$RUNNER_TEMP/probe-a/proof.junit.xml"
+          cp "$JUNIT_PATH" "$RUNNER_TEMP/probe-b/proofkit-results.xml"
+
+      - name: Probe upload A (proofkit-test-results.xml holding proof.junit.xml)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofkit-test-results.xml
+          path: ${{ runner.temp }}/probe-a/proof.junit.xml
+          if-no-files-found: error
+
+      - name: Probe upload B (proofkit-results.xml holding proofkit-results.xml)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofkit-results.xml
+          path: ${{ runner.temp }}/probe-b/proofkit-results.xml
+          if-no-files-found: error
