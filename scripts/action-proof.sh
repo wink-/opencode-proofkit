@@ -12,10 +12,17 @@ is_true() {
     true | yes | on | 1) return 0 ;;
     false | no | off | 0 | "") return 1 ;;
     *)
-      echo "::error::invalid boolean input '$1' (use true or false)" >&2
+      echo "::error::invalid boolean input '$(command_text "$1")' (use true or false)" >&2
       exit 2
       ;;
   esac
+}
+
+# The message of a workflow command (a ::warning:: or ::error:: line), from a value that comes from outside:
+# one line, and every percent sign written as %25, so that GitHub does not decode a %0A in a branch name
+# into a line break. A branch name cannot hold a colon or a line break itself, so it cannot forge a command.
+command_text() {
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/%/%25/g'
 }
 
 directory=${PROOF_DIRECTORY:-.}
@@ -34,7 +41,7 @@ elif [ -n "${PROOF_PR_BASE:-}" ]; then
     echo "proofkit: base is origin/${PROOF_PR_BASE} (the pull request's base branch)"
   else
     # Not fatal: the proof still runs, against whatever base proofkit finds on its own.
-    echo "::warning::pull request base 'origin/${PROOF_PR_BASE}' is not in this checkout, so proofkit uses its default base detection. Fetch the full history (fetch-depth: 0), or set base or no_base."
+    echo "::warning::pull request base 'origin/$(command_text "$PROOF_PR_BASE")' is not in this checkout, so proofkit uses its default base detection. Fetch the full history (fetch-depth: 0), or set base or no_base."
   fi
 fi
 

@@ -140,7 +140,22 @@ When `comment: true`, the action posts or updates one sticky PR comment containi
 key stats, workflow-run link, and a short card excerpt. The caller workflow must grant
 `permissions: pull-requests: write` (plus `contents: read`). Fork pull requests have read-only tokens, so a
 comment permission failure skips the comment without failing the proof; non-PR events and missing tokens skip
-too. Reruns update the same comment through a hidden marker instead of adding duplicates.
+too.
+
+Which comment is updated is decided by who wrote it, not only by the hidden marker. Anyone can put the marker
+in a comment (quoting the bot's comment does), so only a comment by the token's own identity is updated, the
+oldest such one; when there is none, a new comment is posted. With a personal access token or a user-to-server
+token the login is read with `GET /user` and the match is exact. The Actions token and a GitHub App
+installation token cannot read their login; with those, any bot-written marker comment qualifies, newest
+first, and a comment GitHub refuses to let the token edit, or that has vanished, is skipped; the log then
+says that the match was by bot author. A `token` that differs from the run before therefore leaves the
+earlier comment alone and adds a new one.
+
+The comment is made only when the proof step produced a verdict, and from the report with that verdict. Text
+from the repository stays where it is put: the card excerpt sits in a tilde fence one character longer than
+any run of tildes in it, with lines cut at 500 characters and at most 60 lines and 10,000 characters in all
+(a note says when the card was cut), and bench file names are code spans with pipes escaped. An unexpected
+error in the comment step is reported and skipped; it never fails the job.
 
 ## Release workflow
 
@@ -252,7 +267,7 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 18 tests, 50/50 runs each (900/900), about 54 s |
+| `bun run test` | 18 tests, 50/50 runs each (900/900), about 71 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
@@ -272,6 +287,11 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | same with `PROOF_PR_BASE` empty, and with it unset | exit 0; nothing about a pull request base in the log; the default detection is used |
 | same with `PROOF_PR_BASE=release/1.x` and `PROOF_NO_BASE=true`, then with `PROOF_BASE=origin/master` | the explicit input wins: the card's base is `none found` (A/A), respectively `origin/master`; no line about a pull request base |
 | `PROOF_DIRECTORY=<an empty directory, no git>` with `PROOF_PR_BASE=develop` | the warning, then the proof runs: `UNPROVEN`, exit 2 |
+| `bash scripts/action-proof.sh` with `PROOF_PR_BASE=release/9%0A9`, a ref the checkout does not have | the warning carries `'origin/release/9%250A9'`: the percent sign is written as `%25`, so GitHub shows `%0A` instead of a line break. `git check-ref-format` rejects branch names with `:` or a line break (`x::warning::spoofed`, a name with a newline) and accepts `bug%0Afix`, so a base ref cannot forge a workflow command |
+| `tests/comment.tear.ts`, 26 scenarios against a fake `gh` (offline) | updates only a comment by the token's own login, oldest first; a marker in someone else's comment is ignored and a new comment posted; with a login `GET /user` will not give, bot-written marker comments are tried newest first and a refused one is skipped; a vanished comment leads to a new one; no run writes more than one comment. The body: a card with `~~~` and `~~~~~~~` lines sits in an 8-tilde fence and every card line is inside it; `<script>`, `@everyone`, a link and an image stay inside too; 203 lines with one of 5,000 characters come out as 60 lines of at most 502 characters with a note; bench paths with a backtick, a pipe, `@` and link syntax become one cell each; a run URL that is not a plain address makes no link |
+| the same eight times with one defence removed at a time (ownership filter, fence length, code spans, verdict gate, new-comment fallback, bot fallback, report check, excerpt limit) | each removal fails its scenario |
+| on a pull request: a decoy comment written by a user account and carrying the marker, next to the bot's own comment; then the Proof workflow rerun | `proof comment updated (<id>) (the token's login is not readable; matched by bot author)`: the bot's comment was updated, the decoy's body and time were untouched. The default Actions token is refused by `GET /user`, like any installation token |
+| the bot's comment removed, so that only the decoy carried the marker; rerun | `proof comment posted`: a new comment by `github-actions[bot]`, the decoy still untouched; the next rerun updated that new comment and added none |
 | `bun run release:check` | `Release preflight: ok`, package 0.1.3, tag not checked (the branch check) |
 | `bun run release:check -- --tag v0.1.3` | `Release preflight: ok`, tag v0.1.3 |
 | `bun run release:check -- --tag v0.1.2` | failed, exit 1: `tag v0.1.2 does not match package version 0.1.3` |
@@ -353,7 +373,9 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
   detection, file discovery, release preflight (metadata, and which environments count as a tag), the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
-  the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, and embedded-host helpers (timeouts,
+  the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, who the sticky PR comment may
+  update and what keeps repository text inside its code span or fence (both against a fake `gh`), and
+  embedded-host helpers (timeouts,
   settling, model waits, execution/quiet events, credential filtering) without real credentials or models. Live
   `runTear`/`runStrobeBench` success is covered by `tools-check` and the OpenCode server smoke above; the
   real-model `embed`/`events-check`/`host-check` runs are manual diagnostics, not tear tests. Tests do not cover
@@ -390,7 +412,7 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `.github/workflows/ci.yml` | Linux CI: frozen install, release preflight, typecheck, proofkit's own tear tests |
 | `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card and `proof.junit.xml` |
 | `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict`, `exit-code`, and `junit` |
-| `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, card excerpt; safe skips |
+| `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, contained card excerpt; updates only its own comment; safe skips |
 | `src/release-check.ts` | Release preflight: package/changelog/plugin metadata/tag consistency and notes extraction |
 | `.github/workflows/release.yml` | Tag-driven release: preflight, check/test, GitHub Release from the changelog section |
 | `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |

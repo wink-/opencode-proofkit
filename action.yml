@@ -99,6 +99,8 @@ runs:
       env:
         PROOF_COMMENT: ${{ inputs.comment }}
         PROOF_DIRECTORY: ${{ inputs.directory }}
+        # The proof step's verdict: the comment is only made for a report that has this verdict.
+        PROOF_VERDICT: ${{ steps.proof.outputs.verdict }}
         GH_TOKEN: ${{ inputs.token || github.token }}
         GITHUB_EVENT_NAME: ${{ github.event_name }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
