@@ -137,17 +137,25 @@ function tearSuite(file: TearResult): Suite {
   return { name: file.file, package: "tear", ms: file.ms, properties: [], cases, stray }
 }
 
+// The one skipped case that stands for a check that ran nothing, and why: left out by `.proofkitignore`
+// comes before "the project has none" (those files do exist), after a skip on request or a missing strobe.json
+// (those alone keep the check from running).
 function placeholder(report: ProofReport, check: "tear" | "strobe"): Suite {
+  const leftOut = report.ignored?.[check === "tear" ? "tear" : "benches"].length ?? 0
   const message =
     check === "tear"
       ? report.tear.skipped
         ? "Not assessed: the model tests were skipped on request."
-        : "Not assessed: this project has no tear tests."
+        : leftOut
+          ? `Not assessed: every \`*.tear.ts\` file (${leftOut}) is left out by \`.proofkitignore\`.`
+          : "Not assessed: this project has no tear tests."
       : report.strobe.skipped
         ? "Not assessed: the performance comparison was skipped on request."
         : !report.strobe.configured
           ? "Not assessed: this project has no strobe.json."
-          : "Not assessed: strobe.json exists but no *.bench.ts file was found."
+          : leftOut
+            ? `Not assessed: every \`*.bench.ts\` file (${leftOut}) is left out by \`.proofkitignore\`.`
+            : "Not assessed: strobe.json exists but no *.bench.ts file was found."
   return {
     name: check,
     package: check,

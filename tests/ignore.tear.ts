@@ -105,8 +105,16 @@ const ruleCases: { name: string; text: string; paths: [path: string, ignored: bo
   { name: "backslash", text: "vendor\\", error: "a backslash is not supported", paths: [] },
 ]
 
-// Discovery over a tree: what a proof would cover.
-const scanCases: { name: string; files: string[]; ignore?: string; tear: string[]; benches: string[]; error?: string }[] = [
+// Discovery over a tree: what a proof would cover, and what it would say was left out.
+const scanCases: {
+  name: string
+  files: string[]
+  ignore?: string
+  tear: string[]
+  benches: string[]
+  ignored?: { tear: string[]; benches: string[] }
+  error?: string
+}[] = [
   { name: "absent", files: ["a.tear.ts", "vendor/b.tear.ts", "c.bench.ts"], tear: ["a.tear.ts", "vendor/b.tear.ts"], benches: ["c.bench.ts"] },
   {
     name: "leaves-out-both-kinds",
@@ -114,6 +122,7 @@ const scanCases: { name: string; files: string[]; ignore?: string; tear: string[
     ignore: "vendor/\n",
     tear: ["a.tear.ts"],
     benches: ["d.bench.ts"],
+    ignored: { tear: ["vendor/b.tear.ts"], benches: ["vendor/c.bench.ts"] },
   },
   {
     name: "globs-and-subdirectories",
@@ -121,8 +130,16 @@ const scanCases: { name: string; files: string[]; ignore?: string; tear: string[
     ignore: "**/*.system.ts\ntests/deep/\nperf/",
     tear: ["tests/a.tear.ts"],
     benches: ["x/b.bench.ts"],
+    ignored: { tear: ["tests/c.system.ts", "tests/deep/b.tear.ts"], benches: ["perf/y.bench.ts"] },
   },
-  { name: "everything-left-out", files: ["a.tear.ts", "x/b.bench.ts"], ignore: "**\n", tear: [], benches: [] },
+  {
+    name: "everything-left-out",
+    files: ["a.tear.ts", "x/b.bench.ts"],
+    ignore: "**\n",
+    tear: [],
+    benches: [],
+    ignored: { tear: ["a.tear.ts"], benches: ["x/b.bench.ts"] },
+  },
   { name: "matching-nothing", files: ["a.tear.ts"], ignore: "nothing/here/**\n", tear: ["a.tear.ts"], benches: [] },
   {
     name: "dot-directories-still-skipped",
@@ -134,17 +151,56 @@ const scanCases: { name: string; files: string[]; ignore?: string; tear: string[
   { name: "invalid-line", files: ["a.tear.ts"], ignore: "a.tear.ts\n!b.tear.ts", tear: [], benches: [], error: "line 2: `!` negation is not supported" },
 ]
 
-// A whole proof over a tree where everything is left out: the verdict rules are the existing ones.
-const proveCases: { name: string; files: string[]; strobeJson?: boolean; configured: boolean }[] = [
-  { name: "everything-left-out", files: ["a.tear.ts", "b.bench.ts"], configured: false },
-  { name: "strobe-json-still-detected", files: ["b.bench.ts"], strobeJson: true, configured: true },
+const NOTHING = "Nothing was checked: this project has no tear tests and this project has no strobe bench."
+const LEFT_OUT = "left out by `.proofkitignore`"
+
+// Whole proofs over small trees where nothing runs: the verdict is the existing one, and the explanation
+// says why nothing ran.
+const proveCases: {
+  name: string
+  files: string[]
+  ignore?: string
+  strobeJson?: boolean
+  configured: boolean
+  summary: string
+  ignored?: { tear: string[]; benches: string[] }
+}[] = [
+  {
+    // Benches were left out too, but without strobe.json they would not have run anyway: the summary says
+    // what the Performance section says.
+    name: "everything-left-out",
+    files: ["a.tear.ts", "b.bench.ts"],
+    ignore: "**\n",
+    configured: false,
+    summary: `Nothing was checked: every model test is ${LEFT_OUT} (1 file) and this project has no strobe bench.`,
+    ignored: { tear: ["a.tear.ts"], benches: ["b.bench.ts"] },
+  },
+  {
+    name: "strobe-json-still-detected",
+    files: ["b.bench.ts"],
+    ignore: "**\n",
+    strobeJson: true,
+    configured: true,
+    summary: `Nothing was checked: this project has no tear tests and every strobe bench is ${LEFT_OUT} (1 file).`,
+    ignored: { tear: [], benches: ["b.bench.ts"] },
+  },
+  { name: "nothing-to-ignore", files: [], configured: false, summary: NOTHING },
 ]
 
 type Action = { Rules: { name: string } } | { Scan: { name: string } } | { Prove: { name: string } } | { Cli: {} } | { Path: {} }
+type LeftOut = { tear: string[]; benches: string[] }
 type Reply =
   | { kind: "rules"; name: string; ignored: boolean[]; error: string }
-  | { kind: "scan"; name: string; tear: string[]; benches: string[]; error: string }
-  | { kind: "prove"; name: string; verdict: string; summary: string; tear: { status: string; files: number }; strobe: { status: string; configured: boolean; files: number } }
+  | { kind: "scan"; name: string; tear: string[]; benches: string[]; ignored: LeftOut | null; error: string }
+  | {
+      kind: "prove"
+      name: string
+      verdict: string
+      summary: string
+      tear: { status: string; files: number }
+      strobe: { status: string; configured: boolean; files: number }
+      ignored: LeftOut | null
+    }
   | { kind: "cli"; code: number | null; stdout: string; stderr: string }
   | { kind: "path"; windows: string; posix: string; native: string }
 type App = { replies: Reply[] }
@@ -170,14 +226,21 @@ const ignoreHost = host<App, Action, Reply, Snap>({
       makeTree(tree, scenario.files, scenario.ignore)
       try {
         const found = discoverChecks(tree)
-        reply = { kind: "scan", name: scenario.name, tear: found.tear.map((file) => posix(tree, file)), benches: found.benches.map((file) => posix(tree, file)), error: "" }
+        reply = {
+          kind: "scan",
+          name: scenario.name,
+          tear: found.tear.map((file) => posix(tree, file)),
+          benches: found.benches.map((file) => posix(tree, file)),
+          ignored: { tear: found.ignored.tear.map((file) => posix(tree, file)), benches: found.ignored.benches.map((file) => posix(tree, file)) },
+          error: "",
+        }
       } catch (error) {
-        reply = { kind: "scan", name: scenario.name, tear: [], benches: [], error: message(error) }
+        reply = { kind: "scan", name: scenario.name, tear: [], benches: [], ignored: null, error: message(error) }
       }
     } else if ("Prove" in action) {
       const scenario = proveCases.find((item) => item.name === action.Prove.name)!
       const tree = mkdtempSync(join(root, "prove-"))
-      makeTree(tree, [...scenario.files, ...(scenario.strobeJson ? ["strobe.json"] : [])], "**\n")
+      makeTree(tree, [...scenario.files, ...(scenario.strobeJson ? ["strobe.json"] : [])], scenario.ignore)
       const report = await proof({ directory: tree })
       reply = {
         kind: "prove",
@@ -186,6 +249,7 @@ const ignoreHost = host<App, Action, Reply, Snap>({
         summary: report.summary,
         tear: { status: report.tear.status, files: report.tear.files.length },
         strobe: { status: report.strobe.status, configured: report.strobe.configured, files: report.strobe.files.length },
+        ignored: report.ignored ?? null,
       }
     } else if ("Path" in action) {
       // Patterns are written with `/`; on Windows the paths discovery compares are not.
@@ -208,12 +272,11 @@ const ignoreHost = host<App, Action, Reply, Snap>({
   observe: (app) => ({ count: app.replies.length }),
 })
 
-const NOTHING = "Nothing was checked: this project has no tear tests and this project has no strobe bench."
-
 export default test<Action, { calls: number }, { ignore: typeof ignoreHost }>({
   id: "proofkit-ignore-file",
-  description: "A `.proofkitignore` at the repository root leaves tear tests and benches out of every proof, with plain glob rules, and a refused line stops the run",
-  maxSteps: 39,
+  description:
+    "A `.proofkitignore` at the repository root leaves tear tests and benches out of every proof, with plain glob rules, the report and the card say what was left out, and a refused line stops the run",
+  maxSteps: 40,
   hosts: { ignore: ignoreHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -254,12 +317,14 @@ export default test<Action, { calls: number }, { ignore: typeof ignoreHost }>({
           expect(reply.error, `${reply.name}: no error`).toEqual("")
           expect(reply.tear, `${reply.name}: tear files`).toEqual(scenario.tear)
           expect(reply.benches, `${reply.name}: bench files`).toEqual(scenario.benches)
+          expect(reply.ignored, `${reply.name}: what discovery says was left out`).toEqual(scenario.ignored ?? { tear: [], benches: [] })
         }
       }
       if (reply.kind === "prove") {
         const scenario = proveCases.find((item) => item.name === reply.name)!
         expect(reply.verdict, `${reply.name}: verdict`).toEqual("unproven")
-        expect(reply.summary, `${reply.name}: the card's explanation is the existing one`).toEqual(NOTHING)
+        expect(reply.summary, `${reply.name}: the card's explanation says why nothing ran`).toEqual(scenario.summary)
+        expect(reply.ignored, `${reply.name}: the report carries what was left out, only when something was`).toEqual(scenario.ignored ?? null)
         expect(reply.tear, `${reply.name}: nothing was run`).toEqual({ status: "none", files: 0 })
         expect(reply.strobe, `${reply.name}: strobe.json is still detected, its benches are left out`).toEqual({
           status: "none",

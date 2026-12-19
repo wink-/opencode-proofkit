@@ -165,6 +165,23 @@ const bodyScenarios: { name: string; report?: ProofReport; card?: string; url?: 
     ]),
   },
   { name: "odd-run-url", url: "https://github.com/x)y](https://evil.example" },
+  {
+    // What `.proofkitignore` left out, as a note in the cell of the check it belongs to.
+    name: "some-left-out",
+    report: { ...report, ignored: { tear: ["tests/slow.tear.ts"], benches: [] } },
+  },
+  {
+    name: "all-left-out",
+    report: {
+      ...report,
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: every model test is left out by `.proofkitignore` (1 file) and every strobe bench is left out by `.proofkitignore` (1 file).",
+      tear: { status: "none", files: [], skipped: false },
+      strobe: { status: "none", configured: true, files: [], skipped: false },
+      ignored: { tear: ["tests/a.tear.ts"], benches: ["perf/a.bench.ts"] },
+    },
+  },
 ]
 
 type Action = { Run: { name: string } } | { Body: { name: string } }
@@ -260,8 +277,8 @@ const CARD_CHECKS: [string, string][] = [
 export default test<Action, { calls: number }, { comment: typeof commentHost }>({
   id: "proofkit-pr-comment",
   description:
-    "The PR comment helper skips safely, posts or updates exactly one comment of its own identity, and keeps text from the repository inside its code span or fence",
-  maxSteps: 26,
+    "The PR comment helper skips safely, posts or updates exactly one comment of its own identity, counts what .proofkitignore left out, and keeps text from the repository inside its code span or fence",
+  maxSteps: 28,
   hosts: { comment: commentHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -274,7 +291,7 @@ export default test<Action, { calls: number }, { comment: typeof commentHost }>(
   },
   check(w) {
     w.apps.comment.replies.forEach((reply) => {
-      if (reply.kind === "body") return checkBody(reply.name, reply.body, reply.excerpt)
+      if (reply.kind === "body") return checkBody(bodyScenarios.find((item) => item.name === reply.name)!, reply.body, reply.excerpt)
       const scenario = scenarios.find((item) => item.name === reply.name)!
       expect(reply.code, `${reply.name}: exit code`).toEqual(0)
       if (scenario.skip) {
@@ -293,11 +310,13 @@ export default test<Action, { calls: number }, { comment: typeof commentHost }>(
   },
 })
 
-function checkBody(name: string, body: string, part: Excerpt): void {
+function checkBody(scenario: { name: string; report?: ProofReport }, body: string, part: Excerpt): void {
+  const name = scenario.name
   const parts = fenceParts(body)
   expect(parts.open > 0 && parts.close > parts.open, `${name}: the excerpt has a fence that closes`).toEqual(true)
   expect(parts.inside.join("\n"), `${name}: the whole excerpt is inside the fence`).toEqual(part.text)
-  expect(body.startsWith("<!-- proofkit:proof-card -->\n\n## Proofkit: PARTIAL\n"), `${name}: marker and heading`).toEqual(true)
+  const verdict = (scenario.report?.verdict ?? "partial").toUpperCase()
+  expect(body.startsWith(`<!-- proofkit:proof-card -->\n\n## Proofkit: ${verdict}\n`), `${name}: marker and heading`).toEqual(true)
   if (name === "tilde-fence") {
     expect(parts.width, `${name}: fence longer than the longest run of tildes`).toEqual(8)
     expect(parts.inside.includes("~~~") && parts.inside.includes("~~~~~~~"), `${name}: fake fences are literal lines`).toEqual(true)
@@ -334,5 +353,17 @@ function checkBody(name: string, body: string, part: Excerpt): void {
     expect(body.includes("[Workflow run]("), `${name}: no link from an address that is not plain`).toEqual(false)
     expect(body.includes("](https://evil.example"), `${name}: the odd address is not a link`).toEqual(false)
     expect(body.includes("Artifact `proof-card`"), `${name}: the artifact is still named`).toEqual(true)
+  }
+  if (name === "some-left-out") {
+    expect(
+      body.includes("| Model tests | 1 file, 48/50 runs passed, 2 failed, 1 left out by `.proofkitignore` |\n"),
+      `${name}: the tear cell counts what was left out`,
+    ).toEqual(true)
+    expect(body.includes("| Performance | not assessed |\n"), `${name}: nothing was left out of strobe`).toEqual(true)
+  }
+  if (name === "all-left-out") {
+    expect(body.includes("| Model tests | not assessed: 1 left out by `.proofkitignore` |\n"), `${name}: the tear cell says why`).toEqual(true)
+    expect(body.includes("| Performance | not assessed: 1 left out by `.proofkitignore` |\n"), `${name}: the strobe cell says why`).toEqual(true)
+    expect(body.includes("every model test is left out by `.proofkitignore` (1 file)"), `${name}: the summary line says why`).toEqual(true)
   }
 }

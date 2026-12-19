@@ -276,6 +276,35 @@ const scenarios: { name: string; report: ProofReport }[] = [
       strobe: { status: "pass", configured: true, skipped: false, files: [strobeFile({ status: "better", ms: 8700 })] },
     }),
   },
+  {
+    // Not assessed because every file was left out: the placeholder says that, not that there are none.
+    name: "all-tear-left-out",
+    report: makeReport({
+      verdict: "unproven",
+      summary: UNPROVEN,
+      tear: { ...noTear, skipped: false },
+      ignored: { tear: ["a.tear.ts", "vendor/b.tear.ts"], benches: [] },
+    }),
+  },
+  {
+    name: "all-benches-left-out",
+    report: makeReport({
+      verdict: "partial",
+      summary: PARTIAL,
+      strobe: { ...noStrobe, configured: true },
+      ignored: { tear: [], benches: ["perf/a.bench.ts"] },
+    }),
+  },
+  {
+    name: "skipped-and-left-out",
+    report: makeReport({
+      verdict: "unproven",
+      summary: UNPROVEN,
+      tear: { ...noTear, skipped: true },
+      strobe: { ...noStrobe, configured: true, skipped: true },
+      ignored: { tear: ["tests/a.tear.ts"], benches: ["perf/a.bench.ts"] },
+    }),
+  },
 ]
 
 const GOLDEN = [
@@ -360,8 +389,9 @@ const lacks = (xml: string, needle: string, label: string) => expect(xml.include
 
 export default test<Action, { calls: number }, { junit: typeof junitHost }>({
   id: "proofkit-junit-export",
-  description: "JUnit XML is well-formed, deterministic, escaped, carries no raw logs, and maps every tear and strobe state",
-  maxSteps: 16,
+  description:
+    "JUnit XML is well-formed, deterministic, escaped, carries no raw logs, says when .proofkitignore left everything out, and maps every tear and strobe state",
+  maxSteps: 19,
   hosts: { junit: junitHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -578,6 +608,21 @@ export default test<Action, { calls: number }, { junit: typeof junitHost }>({
         // A passing bench without report rows has nothing to show: its case is self-closing.
         has(xml, '    <testcase name="perf/a.bench.ts" classname="perf/a.bench.ts"/>', `${name}: bench case has no output`)
         expect(count(xml, "<system-out>"), `${name}: only the tear counts are output`).toEqual(1)
+      }
+      if (name === "all-tear-left-out") {
+        has(xml, '<skipped message="Not assessed: every `*.tear.ts` file (2) is left out by `.proofkitignore`."/>', `${name}: the tear placeholder says why`)
+        lacks(xml, "this project has no tear tests", `${name}: the tests exist`)
+        has(xml, '<skipped message="Not assessed: this project has no strobe.json."/>', `${name}: the other reason is unchanged`)
+      }
+      if (name === "all-benches-left-out") {
+        has(xml, '<skipped message="Not assessed: every `*.bench.ts` file (1) is left out by `.proofkitignore`."/>', `${name}: the strobe placeholder says why`)
+        lacks(xml, "no *.bench.ts file was found", `${name}: the benches exist`)
+        expect(count(xml, "<system-out>"), `${name}: the tear tests still ran`).toEqual(1)
+      }
+      if (name === "skipped-and-left-out") {
+        has(xml, '<skipped message="Not assessed: the model tests were skipped on request."/>', `${name}: the request is the reason`)
+        has(xml, '<skipped message="Not assessed: the performance comparison was skipped on request."/>', `${name}: for strobe too`)
+        lacks(xml, "left out by", `${name}: not blamed on the file`)
       }
     })
   },

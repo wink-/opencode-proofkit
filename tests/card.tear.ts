@@ -190,6 +190,63 @@ const scenarios: { name: string; report: ProofReport }[] = [
       },
     }),
   },
+  {
+    // Some files of each kind were left out: said in Context and in each section, next to what did run.
+    name: "some-left-out",
+    report: makeReport({
+      verdict: "partial",
+      summary: "Some checks passed; the others were not assessed.",
+      strobe: {
+        status: "pass",
+        configured: true,
+        skipped: false,
+        files: [strobeFile({ status: "better" })],
+      },
+      ignored: { tear: ["tests/slow.tear.ts", "tests/vendored/a.tear.ts"], benches: ["perf/big.bench.ts"] },
+    }),
+  },
+  {
+    // Every tear test was left out: the section says so, not that none was found.
+    name: "all-tear-left-out",
+    report: makeReport({
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: every model test is left out by `.proofkitignore` (2 files) and this project has no strobe bench.",
+      tear: { status: "none", files: [], skipped: false },
+      ignored: { tear: ["a.tear.ts", "vendor/b.tear.ts"], benches: [] },
+    }),
+  },
+  {
+    name: "all-benches-left-out",
+    report: makeReport({
+      verdict: "partial",
+      summary: "Some checks passed; the others were not assessed.",
+      strobe: { status: "none", configured: true, files: [], skipped: false },
+      ignored: { tear: [], benches: ["perf/a.bench.ts"] },
+    }),
+  },
+  {
+    // A skip on request is the stronger reason; the left-out files are still named.
+    name: "skipped-and-left-out",
+    report: makeReport({
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: the model tests were skipped on request and the performance comparison was skipped on request.",
+      tear: { status: "none", files: [], skipped: true },
+      strobe: { status: "none", configured: true, files: [], skipped: true },
+      ignored: { tear: ["tests/a.tear.ts"], benches: ["perf/a.bench.ts"] },
+    }),
+  },
+  {
+    name: "long-left-out-list",
+    report: makeReport({
+      verdict: "unproven",
+      summary:
+        "Nothing was checked: every model test is left out by `.proofkitignore` (25 files) and this project has no strobe bench.",
+      tear: { status: "none", files: [], skipped: false },
+      ignored: { tear: Array.from({ length: 25 }, (_, index) => `tests/t${index}.tear.ts`), benches: [] },
+    }),
+  },
 ]
 
 const has = (card: string, needle: string, label: string) => expect(card.includes(needle), label).toEqual(true)
@@ -197,8 +254,9 @@ const lacks = (card: string, needle: string, label: string) => expect(card.inclu
 
 export default test<Action, { rendered: number }, { card: typeof cardHost }>({
   id: "proofkit-card",
-  description: "Proof cards state the verdict, context, results, skipped/missing checks, failures, and not-covered note",
-  maxSteps: 12,
+  description:
+    "Proof cards state the verdict, context, results, skipped/missing checks, what .proofkitignore left out, failures, and not-covered note",
+  maxSteps: 13,
   hosts: { card: cardHost },
   state: () => ({ rendered: 0 }),
   choices: () => scenarios.map((scenario) => choice<Action>({ Render: scenario })),
@@ -309,6 +367,54 @@ export default test<Action, { rendered: number }, { card: typeof cardHost }>({
           `${name}: aa file line`,
         )
         lacks(card, "experiment `", `${name}: no experiment note without an id`)
+      }
+      if (name === "some-left-out") {
+        has(card, "- Left out by `.proofkitignore`: 2 model test files, 1 bench file\n", `${name}: counted in Context`)
+        has(
+          card,
+          "2 files (`*.tear.ts`) left out by `.proofkitignore`, not run: `tests/slow.tear.ts`, `tests/vendored/a.tear.ts`.\n",
+          `${name}: named under Model tests`,
+        )
+        has(
+          card,
+          "1 file (`*.bench.ts`) left out by `.proofkitignore`, not run: `perf/big.bench.ts`.\n",
+          `${name}: named under Performance`,
+        )
+        lacks(card, "Not assessed: no `*.tear.ts` test was found.", `${name}: what ran is still reported`)
+        lacks(card, "is left out by `.proofkitignore`:", `${name}: not everything was left out`)
+      }
+      if (name === "all-tear-left-out") {
+        has(
+          card,
+          "## Model tests\n\nNot assessed: every `*.tear.ts` file (2) is left out by `.proofkitignore`: `a.tear.ts`, `vendor/b.tear.ts`.\n",
+          `${name}: the section says why nothing ran`,
+        )
+        lacks(card, "no `*.tear.ts` test was found", `${name}: the tests exist`)
+        has(card, "- Left out by `.proofkitignore`: 2 model test files\n", `${name}: counted in Context`)
+        has(card, "Not assessed: This project has no `strobe.json`.", `${name}: strobe is a separate matter`)
+        lacks(card, "*.bench.ts", `${name}: no bench was left out`)
+      }
+      if (name === "all-benches-left-out") {
+        has(
+          card,
+          "Not assessed: every `*.bench.ts` file (1) is left out by `.proofkitignore`: `perf/a.bench.ts`.\n",
+          `${name}: the section says why nothing ran`,
+        )
+        lacks(card, "no `*.bench.ts` file was found", `${name}: the benches exist`)
+        has(card, "- Left out by `.proofkitignore`: 1 bench file\n", `${name}: counted in Context`)
+        lacks(card, "*.tear.ts", `${name}: no tear test was left out`)
+      }
+      if (name === "skipped-and-left-out") {
+        has(card, "## Model tests\n\nNot assessed: the model tests were skipped on request.\n", `${name}: the request comes first`)
+        has(card, "1 file (`*.tear.ts`) left out by `.proofkitignore`, not run: `tests/a.tear.ts`.\n", `${name}: still named`)
+        has(card, "Not assessed: the performance comparison was skipped on request.\n", `${name}: strobe too`)
+        has(card, "1 file (`*.bench.ts`) left out by `.proofkitignore`, not run: `perf/a.bench.ts`.\n", `${name}: still named`)
+        lacks(card, "is left out by `.proofkitignore`:", `${name}: the skip, not the file, is why nothing ran`)
+      }
+      if (name === "long-left-out-list") {
+        has(card, "every `*.tear.ts` file (25) is left out by `.proofkitignore`: ", `${name}: the count is right`)
+        has(card, "`tests/t19.tear.ts`, and 5 more, all under `ignored` in `proof.json`.\n", `${name}: twenty named, the rest counted`)
+        lacks(card, "`tests/t20.tear.ts`", `${name}: the list is capped`)
       }
     })
   },

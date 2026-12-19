@@ -26,7 +26,9 @@ for (const path of fixtureFiles) {
 }
 
 type Action = { Scan: {} } | { Match: { path: string } }
-type Reply = { kind: "scan"; tear: string[]; benches: string[] } | { kind: "match"; tear: boolean; bench: boolean }
+type Reply =
+  | { kind: "scan"; tear: string[]; benches: string[]; ignored: { tear: string[]; benches: string[] } }
+  | { kind: "match"; tear: boolean; bench: boolean }
 type App = { replies: Reply[] }
 type Snap = { count: number }
 
@@ -53,6 +55,10 @@ const discoveryHost = host<App, Action, Reply, Snap>({
         kind: "scan",
         tear: found.tear.map((file) => relative(root, file)),
         benches: found.benches.map((file) => relative(root, file)),
+        ignored: {
+          tear: found.ignored.tear.map((file) => relative(root, file)),
+          benches: found.ignored.benches.map((file) => relative(root, file)),
+        },
       }
     } else {
       reply = { kind: "match", tear: isTearTarget(action.Match.path), bench: isBench(action.Match.path) }
@@ -96,6 +102,7 @@ export default test<Action, { actions: Action[] }, { discovery: typeof discovery
       if ("Scan" in action && reply.kind === "scan") {
         expect(reply.tear, "scan tear files").toEqual(["a.tear.ts", "dir/c.system.tsx", "dir/d.tear.tsx"])
         expect(reply.benches, "scan bench files").toEqual(["dir/b.bench.ts", "dir/e.bench.tsx"])
+        expect(reply.ignored, "nothing is left out without a .proofkitignore").toEqual({ tear: [], benches: [] })
       }
       if ("Match" in action && reply.kind === "match") {
         const expected = matchExpected[action.Match.path]!
