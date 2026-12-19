@@ -1,10 +1,15 @@
 // Command-line entry: run a proof and write PROOF.md + proof.json into the repository.
-//   bun src/cli.ts [--dir <path>] [--base <ref> | --no-base] [--runs <n>] [--skip-strobe] [--skip-tear]
-// Exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven.
-import { proof, writeProof, type ProofOptions } from "./proof"
+//   bun src/cli.ts [--dir <path>] [--base <ref> | --no-base] [--runs <n>] [--skip-strobe] [--skip-tear] [--junit <path>]
+// Exit code: 0 passed or partial, 1 failed, 2 inconclusive or unproven; 3 when --junit was asked for and
+// the XML could not be written.
+import { resolve } from "node:path"
+import { exportJUnit } from "./junit"
+import { proof, writeProof, type ProofOptions, type Verdict } from "./proof"
 
-export function parseArgs(args: string[], cwd = process.cwd()): ProofOptions {
-  const options: ProofOptions = { directory: cwd }
+export type CliOptions = ProofOptions & { junit?: string }
+
+export function parseArgs(args: string[], cwd = process.cwd()): CliOptions {
+  const options: CliOptions = { directory: cwd }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     const value = () => {
@@ -22,9 +27,18 @@ export function parseArgs(args: string[], cwd = process.cwd()): ProofOptions {
       options.runs = runs
     } else if (arg === "--skip-strobe") options.skipStrobe = true
     else if (arg === "--skip-tear") options.skipTear = true
-    else throw new Error(`unknown option ${arg}`)
+    else if (arg === "--junit") {
+      const path = value()
+      if (!path.trim()) throw new Error(`--junit needs a path, got ${JSON.stringify(path)}`)
+      options.junit = path
+    } else throw new Error(`unknown option ${arg}`)
   }
   return options
+}
+
+// 0 passed or partial, 1 failed, 2 inconclusive or unproven.
+export function exitCode(verdict: Verdict): number {
+  return verdict === "failed" ? 1 : verdict === "passed" || verdict === "partial" ? 0 : 2
 }
 
 if (import.meta.main) {
@@ -33,5 +47,17 @@ if (import.meta.main) {
   const paths = writeProof(report, report.repo.root)
   console.log(`${report.verdict.toUpperCase()}: ${report.summary}`)
   console.log(`card: ${paths.card}`)
-  process.exit(report.verdict === "failed" ? 1 : report.verdict === "passed" || report.verdict === "partial" ? 0 : 2)
+  let code = exitCode(report.verdict)
+  if (options.junit) {
+    // A relative path sits beside the card, in the repository that was checked, wherever the CLI ran from.
+    const target = resolve(report.repo.root, options.junit)
+    try {
+      console.log(`junit: ${exportJUnit(report, target)}`)
+    } catch (error) {
+      // Not `junit: `, so the action script does not read the error as the report path.
+      console.error(`junit error: could not write ${target}: ${error instanceof Error ? error.message : String(error)}`)
+      code = 3
+    }
+  }
+  process.exit(code)
 }

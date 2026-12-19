@@ -10,6 +10,7 @@ type Parsed =
       runs: number | null
       skipTear: boolean
       skipStrobe: boolean
+      junit: string | null
     }
   | { ok: false; error: string }
 
@@ -22,6 +23,7 @@ type Expected =
       runs: number | null
       skipTear: boolean
       skipStrobe: boolean
+      junit: string | null
     }
   | { ok: false; errorIncludes: string }
 
@@ -43,6 +45,7 @@ function run(args: string[]): Parsed {
       runs: options.runs ?? null,
       skipTear: Boolean(options.skipTear),
       skipStrobe: Boolean(options.skipStrobe),
+      junit: options.junit ?? null,
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -59,7 +62,7 @@ const cliHost = host<App, Action, Reply, Snap>({
   observe: (app) => ({ replies: app.replies.map((reply) => ({ ...reply })) }),
 })
 
-const defaults = { directory: CWD, base: null, baseKind: "auto", runs: null, skipTear: false, skipStrobe: false } as const
+const defaults = { directory: CWD, base: null, baseKind: "auto", runs: null, skipTear: false, skipStrobe: false, junit: null } as const
 
 const cases: { name: string; args: string[]; expected: Expected }[] = [
   { name: "defaults", args: [], expected: { ok: true, ...defaults } },
@@ -89,9 +92,14 @@ const cases: { name: string; args: string[]; expected: Expected }[] = [
     expected: { ok: true, ...defaults, skipTear: true, skipStrobe: true },
   },
   {
+    name: "junit",
+    args: ["--junit", "reports/proof.junit.xml"],
+    expected: { ok: true, ...defaults, junit: "reports/proof.junit.xml" },
+  },
+  {
     name: "combined",
-    args: ["--dir", "repo", "--base", "main", "--runs", "1", "--skip-tear"],
-    expected: { ok: true, directory: "repo", base: "main", baseKind: "ref", runs: 1, skipTear: true, skipStrobe: false },
+    args: ["--dir", "repo", "--base", "main", "--runs", "1", "--skip-tear", "--junit", "out.xml"],
+    expected: { ok: true, directory: "repo", base: "main", baseKind: "ref", runs: 1, skipTear: true, skipStrobe: false, junit: "out.xml" },
   },
   { name: "runs zero", args: ["--runs", "0"], expected: { ok: false, errorIncludes: "--runs" } },
   { name: "runs negative", args: ["--runs", "-3"], expected: { ok: false, errorIncludes: "--runs" } },
@@ -102,6 +110,9 @@ const cases: { name: string; args: string[]; expected: Expected }[] = [
   { name: "missing base value", args: ["--base"], expected: { ok: false, errorIncludes: "needs a value" } },
   { name: "missing dir value", args: ["--dir"], expected: { ok: false, errorIncludes: "needs a value" } },
   { name: "missing runs value", args: ["--runs"], expected: { ok: false, errorIncludes: "needs a value" } },
+  { name: "missing junit value", args: ["--junit"], expected: { ok: false, errorIncludes: "needs a value" } },
+  { name: "junit empty", args: ["--junit", ""], expected: { ok: false, errorIncludes: "--junit needs a path" } },
+  { name: "junit blank", args: ["--junit", "  "], expected: { ok: false, errorIncludes: "--junit needs a path" } },
   { name: "unknown option", args: ["--unknown"], expected: { ok: false, errorIncludes: "unknown option" } },
   { name: "positional", args: ["repo"], expected: { ok: false, errorIncludes: "unknown option" } },
 ]
@@ -109,7 +120,7 @@ const cases: { name: string; args: string[]; expected: Expected }[] = [
 export default test<Action, { actions: Action[] }, { cli: typeof cliHost }>({
   id: "proofkit-cli-parse",
   description: "The CLI argument parser sets proof options, defaults, and rejects bad values",
-  maxSteps: 16,
+  maxSteps: 24,
   hosts: { cli: cliHost },
   state: () => ({ actions: [] }),
   choices: () => cases.map((item) => choice<Action>({ Parse: item })),
@@ -131,6 +142,7 @@ export default test<Action, { actions: Action[] }, { cli: typeof cliHost }>({
         expect(reply.parsed.runs, `${name}: runs`).toEqual(expected.runs)
         expect(reply.parsed.skipTear, `${name}: skip tear`).toEqual(expected.skipTear)
         expect(reply.parsed.skipStrobe, `${name}: skip strobe`).toEqual(expected.skipStrobe)
+        expect(reply.parsed.junit, `${name}: junit path`).toEqual(expected.junit)
       } else {
         expect(reply.parsed.ok, `${name}: rejected`).toEqual(false)
         if (reply.parsed.ok) return
