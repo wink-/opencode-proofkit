@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
 
       # LAB PROBE: make the pull request's base ref unavailable, to exercise the warning and fallback.
-      - name: Lab probe: drop the pull request's base ref from the checkout
+      - name: Lab probe - drop the pull request's base ref from the checkout
         env:
           BASE_REF: ${{ github.base_ref }}
         run: 'git update-ref -d "refs/remotes/origin/$BASE_REF" && git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF" || echo "ref removed"'
