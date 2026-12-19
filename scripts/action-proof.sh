@@ -18,12 +18,24 @@ is_true() {
   esac
 }
 
-args=(--dir "${PROOF_DIRECTORY:-.}")
+directory=${PROOF_DIRECTORY:-.}
 
+args=(--dir "$directory")
+
+# Base precedence: no_base > base > the pull request's base branch > proofkit's own detection.
 if is_true "${PROOF_NO_BASE:-}"; then
   args+=(--no-base)
 elif [ -n "${PROOF_BASE:-}" ]; then
   args+=(--base "$PROOF_BASE")
+elif [ -n "${PROOF_PR_BASE:-}" ]; then
+  # On a pull request, compare against the branch it targets, when the checkout has that remote ref.
+  if git -C "$directory" rev-parse --verify --quiet "origin/${PROOF_PR_BASE}^{commit}" > /dev/null 2>&1; then
+    args+=(--base "origin/${PROOF_PR_BASE}")
+    echo "proofkit: base is origin/${PROOF_PR_BASE} (the pull request's base branch)"
+  else
+    # Not fatal: the proof still runs, against whatever base proofkit finds on its own.
+    echo "::warning::pull request base 'origin/${PROOF_PR_BASE}' is not in this checkout, so proofkit uses its default base detection. Fetch the full history (fetch-depth: 0), or set base or no_base."
+  fi
 fi
 
 if [ -n "${PROOF_RUNS:-}" ]; then

@@ -37,6 +37,11 @@ writeFileSync(
     "  code=0",
     "  case \"$FAKE_BUN_VERDICT\" in FAILED) code=1 ;; INCONCLUSIVE|UNPROVEN) code=2 ;; esac",
     "  if [ \"$code\" = 0 ] && [ \"$gate\" = 1 ] && [ \"$FAKE_BUN_VERDICT\" = PARTIAL ]; then code=1; fi",
+    "  if [ -n \"$junit\" ] && [ \"${FAKE_BUN_JUNIT_FAIL:-}\" = 1 ]; then code=3; fi",
+    "fi",
+    // Like the CLI, the gate line is said only when the gate is what makes the run exit 1.
+    "if [ \"$code\" = 1 ] && [ \"$gate\" = 1 ] && [ \"$FAKE_BUN_VERDICT\" = PARTIAL ]; then",
+    "  printf '%s\\n' \"exit: 1 (partial counts as a failure because --fail-on-partial is set)\"",
     "fi",
     "exit \"$code\"",
     "",
@@ -62,7 +67,22 @@ type Scenario = {
   expectedCode: number
   expectedVerdict: string
   expectedOutputs: string
+  // "git": the proof directory is a small git checkout whose only remote-tracking ref is origin/develop.
+  // "plain": an empty directory that is not a git repository. Either way PROOF_DIRECTORY is set to it.
+  checkout?: "git" | "plain"
 }
+
+// A stand-in for a pull request checkout with fetch-depth: 0: the target branch is there as a remote ref.
+function makeCheckout(directory: string, kind: "git" | "plain"): void {
+  mkdirSync(directory, { recursive: true })
+  if (kind === "plain") return
+  const git = (...args: string[]) => spawnSync("git", ["-C", directory, ...args], { encoding: "utf8" })
+  git("init", "-q")
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "init")
+  git("update-ref", "refs/remotes/origin/develop", "HEAD")
+}
+
+const REPO = "<checkout>"
 
 const cli = join(actionRoot, "src", "cli.ts")
 const outputs = (verdict: string, code: number, junit = "") => `verdict=${verdict}\nexit-code=${code}\njunit=${junit}\n`
@@ -195,6 +215,72 @@ const scenarios: Scenario[] = [
     expectedVerdict: "",
     expectedOutputs: "",
   },
+  {
+    // The gate would exit 1, but the JUnit export failed: 3 wins and the gate line is not printed.
+    name: "gate-junit-write-failed",
+    env: { PROOF_FAIL_ON_PARTIAL: "true", PROOF_JUNIT: "true", FAKE_BUN_JUNIT_FAIL: "1" },
+    expectedArgs: [cli, "--dir", ".", "--junit", "proof.junit.xml", "--fail-on-partial"],
+    expectedCode: 3,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 3),
+  },
+  {
+    // On a pull request the targeted branch is the base, when the checkout has it.
+    name: "pr-base-used",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "develop" },
+    expectedArgs: [cli, "--dir", REPO, "--base", "origin/develop"],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
+    // Missing in the checkout: said with a warning, never fatal, and proofkit's own detection is used.
+    name: "pr-base-unresolvable",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "release/9.9" },
+    expectedArgs: [cli, "--dir", REPO],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
+    // No pull request (the variable is empty on other events): nothing changes.
+    name: "pr-base-empty",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "" },
+    expectedArgs: [cli, "--dir", REPO],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
+    name: "no-base-beats-pr-base",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "develop", PROOF_NO_BASE: "true" },
+    expectedArgs: [cli, "--dir", REPO, "--no-base"],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
+    name: "base-beats-pr-base",
+    checkout: "git",
+    env: { PROOF_PR_BASE: "develop", PROOF_BASE: "origin/main" },
+    expectedArgs: [cli, "--dir", REPO, "--base", "origin/main"],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
+  {
+    name: "pr-base-outside-git",
+    checkout: "plain",
+    env: { PROOF_PR_BASE: "develop" },
+    expectedArgs: [cli, "--dir", REPO],
+    expectedCode: 0,
+    expectedVerdict: "partial",
+    expectedOutputs: outputs("partial", 0),
+  },
 ]
 
 type Action = { Run: { name: string } } | { Manifest: {} }
@@ -203,7 +289,7 @@ type Action = { Run: { name: string } } | { Manifest: {} }
 const cleanEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PROOF_|FAKE_BUN_|GITHUB_OUTPUT$)/.test(key)))
 type Reply =
-  | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stdout: string; stderr: string }
+  | { kind: "run"; name: string; code: number | null; args: string[]; outputs: string; stdout: string; stderr: string; checkout: string }
   | {
       kind: "manifest"
       name: string
@@ -240,6 +326,8 @@ type Reply =
       exampleDocumentsGate: boolean
       exampleGateOff: boolean
       selfProofGateOff: boolean
+      proofStepPrBase: string
+      exampleDocumentsPrBase: boolean
     }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -289,12 +377,16 @@ const actionHost = host<App, Action, Reply, Snap>({
         exampleDocumentsGate: /#[^\n]*fail_on_partial:/.test(example),
         exampleGateOff: !/^\s*fail_on_partial:/m.test(example),
         selfProofGateOff: !/^\s*fail_on_partial:/m.test(selfProof),
+        proofStepPrBase: String((proof?.env as Record<string, string> | undefined)?.PROOF_PR_BASE ?? ""),
+        exampleDocumentsPrBase: example.includes("pull request's base branch"),
       }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Run.name)!
       const runDir = mkdtempSync(join(root, "run-"))
       const argsFile = join(runDir, "args.txt")
       const outputFile = join(runDir, "github-output.txt")
+      const checkout = join(runDir, "checkout")
+      if (scenario.checkout) makeCheckout(checkout, scenario.checkout)
       const result = spawnSync("bash", [script], {
         encoding: "utf8",
         env: {
@@ -303,6 +395,7 @@ const actionHost = host<App, Action, Reply, Snap>({
           PROOF_ACTION_PATH: actionRoot,
           GITHUB_OUTPUT: outputFile,
           FAKE_BUN_ARGS: argsFile,
+          ...(scenario.checkout ? { PROOF_DIRECTORY: checkout } : {}),
           ...(scenario.env ?? {}),
         },
       })
@@ -316,6 +409,7 @@ const actionHost = host<App, Action, Reply, Snap>({
         outputs,
         stdout: result.stdout,
         stderr: result.stderr,
+        checkout,
       }
     }
     app.replies.push(reply)
@@ -326,8 +420,8 @@ const actionHost = host<App, Action, Reply, Snap>({
 
 export default test<Action, { calls: number }, { action: typeof actionHost }>({
   id: "proofkit-github-action",
-  description: "The composite action manifest, proof invocation script, argument mapping, outputs, effective exit code, and opt-in gates are correct",
-  maxSteps: 14,
+  description: "The composite action manifest, proof invocation script, argument mapping, base precedence, outputs, effective exit code, and opt-in gates are correct",
+  maxSteps: 21,
   hosts: { action: actionHost },
   state: () => ({ calls: 0 }),
   choices: () => [
@@ -383,6 +477,8 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.exampleDocumentsGate, "example documents the partial gate").toEqual(true)
         expect(reply.exampleGateOff, "example leaves the partial gate off").toEqual(true)
         expect(reply.selfProofGateOff, "self-proof leaves the partial gate off").toEqual(true)
+        expect(reply.proofStepPrBase, "proof step receives the pull request's base branch").toEqual("${{ github.base_ref }}")
+        expect(reply.exampleDocumentsPrBase, "example documents the pull request base").toEqual(true)
         expect(reply.commentStepId, "comment step id").toEqual("comment")
         expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
         expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
@@ -405,16 +501,38 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.selfProofUploadsJunit, "self-proof uploads the JUnit XML").toEqual(true)
       } else {
         const scenario = scenarios.find((item) => item.name === reply.name)!
-        expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)
+        expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs.map((arg) => (arg === REPO ? reply.checkout : arg)))
         expect(reply.code, `${reply.name}: exit code`).toEqual(scenario.expectedCode)
         expect(reply.outputs, `${reply.name}: outputs`).toEqual(scenario.expectedOutputs)
         if (scenario.name.startsWith("invalid-")) {
           expect(reply.stderr.includes("invalid boolean input 'maybe'"), `${reply.name}: error message`).toEqual(true)
         }
-        if (scenario.name === "junit-write-failed") {
+        if (scenario.name === "junit-write-failed" || scenario.name === "gate-junit-write-failed") {
           // The script echoes the CLI's output, error line included, and must not read that line as the path.
           expect(reply.stdout.includes("junit error: could not write proof.junit.xml"), `${reply.name}: CLI error is echoed`).toEqual(true)
-          expect(reply.outputs.endsWith("junit=\n"), `${reply.name}: no path after a failed export`).toEqual(true)
+          expect(reply.outputs.endsWith("exit-code=3\njunit=\n"), `${reply.name}: 3 and no path after a failed export`).toEqual(true)
+        }
+        if (scenario.name === "gate-junit-write-failed") {
+          expect(reply.stdout.includes("(partial counts as a failure"), `${reply.name}: the gate is not blamed for a failed export`).toEqual(false)
+        }
+        if (scenario.name === "fail-on-partial") {
+          expect(reply.stdout.includes("exit: 1 (partial counts as a failure because --fail-on-partial is set)"), `${reply.name}: the gate is named when it causes the exit`).toEqual(true)
+        }
+        // What the script says about the base: a plain line when the pull request's base is used, a warning when it is not available.
+        const said = reply.stdout.includes("proofkit: base is origin/develop (the pull request's base branch)")
+        const warned = reply.stdout.includes("::warning::pull request base '")
+        const missing = `'origin/${scenario.env?.PROOF_PR_BASE ?? ""}' is not in this checkout`
+        if (scenario.name === "pr-base-used") {
+          expect(said, `${reply.name}: the pull request's base is announced`).toEqual(true)
+          expect(warned, `${reply.name}: nothing to warn about`).toEqual(false)
+        }
+        if (scenario.name === "pr-base-unresolvable" || scenario.name === "pr-base-outside-git") {
+          expect(warned, `${reply.name}: the missing base is announced as a warning`).toEqual(true)
+          expect(reply.stdout.includes(missing), `${reply.name}: the warning names the ref`).toEqual(true)
+          expect(said, `${reply.name}: the base is not claimed as used`).toEqual(false)
+        }
+        if (scenario.name === "pr-base-empty" || scenario.name === "no-base-beats-pr-base" || scenario.name === "base-beats-pr-base") {
+          expect(said || warned, `${reply.name}: the pull request's base plays no part`).toEqual(false)
         }
       }
     })

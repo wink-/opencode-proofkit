@@ -1,6 +1,12 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
-import { exitCode, parseArgs } from "../src/cli"
-import type { Verdict } from "../src/proof"
+import { exitCode, finish, parseArgs } from "../src/cli"
+import type { ProofReport, Verdict } from "../src/proof"
+
+const root = mkdtempSync(join(tmpdir(), "proofkit-cli-"))
+process.once("exit", () => rmSync(root, { recursive: true, force: true }))
 
 type Parsed =
   | {
@@ -44,8 +50,34 @@ const exits: { name: string; verdict: Verdict; failOnPartial: boolean; code: num
   { name: "unproven-gate", verdict: "unproven", failOnPartial: true, code: 2 },
 ]
 
-type Action = { Parse: { name: string; args: string[]; expected: Expected } } | { Exit: { name: string } }
-type Reply = { parsed: Parsed } | { code: number }
+// How a run ends: the card and the result lines are always written, the JUnit export when asked, and the
+// gate line is said only when the gate is what makes the run exit 1 — never over a failed JUnit export.
+const finishes: {
+  name: string
+  verdict: Verdict
+  gate: boolean
+  junit: "none" | "writable" | "unwritable"
+  code: number
+  gateNote: boolean
+  junitLine: boolean
+  junitError: boolean
+}[] = [
+  { name: "partial-gate", verdict: "partial", gate: true, junit: "none", code: 1, gateNote: true, junitLine: false, junitError: false },
+  { name: "partial-gate-junit", verdict: "partial", gate: true, junit: "writable", code: 1, gateNote: true, junitLine: true, junitError: false },
+  { name: "partial-gate-junit-unwritable", verdict: "partial", gate: true, junit: "unwritable", code: 3, gateNote: false, junitLine: false, junitError: true },
+  { name: "partial-no-gate", verdict: "partial", gate: false, junit: "none", code: 0, gateNote: false, junitLine: false, junitError: false },
+  { name: "failed-gate-junit-unwritable", verdict: "failed", gate: true, junit: "unwritable", code: 3, gateNote: false, junitLine: false, junitError: true },
+  { name: "passed-gate", verdict: "passed", gate: true, junit: "none", code: 0, gateNote: false, junitLine: false, junitError: false },
+]
+
+type Action =
+  | { Parse: { name: string; args: string[]; expected: Expected } }
+  | { Exit: { name: string } }
+  | { Finish: { name: string } }
+type Reply =
+  | { parsed: Parsed }
+  | { code: number }
+  | { finish: { name: string; code: number; lines: string[]; errors: string[]; card: boolean; json: boolean; xml: boolean } }
 type App = { replies: Reply[] }
 type Snap = { replies: Reply[] }
 
@@ -73,13 +105,43 @@ function run(args: string[]): Parsed {
 const cliHost = host<App, Action, Reply, Snap>({
   open: () => ({ replies: [] }),
   act(app, action) {
-    const reply: Reply =
-      "Exit" in action
-        ? (() => {
-            const row = exits.find((item) => item.name === action.Exit.name)!
-            return { code: exitCode(row.verdict, row.failOnPartial) }
-          })()
-        : { parsed: run(action.Parse.args) }
+    let reply: Reply
+    if ("Exit" in action) {
+      const row = exits.find((item) => item.name === action.Exit.name)!
+      reply = { code: exitCode(row.verdict, row.failOnPartial) }
+    } else if ("Finish" in action) {
+      const row = finishes.find((item) => item.name === action.Finish.name)!
+      const directory = mkdtempSync(join(root, "finish-"))
+      const blocker = join(directory, "blocker")
+      writeFileSync(blocker, "a file where a directory is needed")
+      const report: ProofReport = {
+        schema: 1,
+        generatedAt: "2026-12-19T00:00:00.000Z",
+        repo: { root: directory, name: "repo", branch: "main", commit: "abc1234567", dirty: false, base: null },
+        tear: { status: "pass", files: [], skipped: false },
+        strobe: { status: "none", configured: false, files: [], skipped: false },
+        verdict: row.verdict,
+        summary: `summary for ${row.verdict}`,
+      }
+      const junit =
+        row.junit === "none" ? undefined : row.junit === "writable" ? "proof.junit.xml" : join(blocker, "proof.junit.xml")
+      const lines: string[] = []
+      const errors: string[] = []
+      const code = finish(report, { junit, failOnPartial: row.gate }, { log: (line) => lines.push(line), error: (line) => errors.push(line) })
+      reply = {
+        finish: {
+          name: row.name,
+          code,
+          lines,
+          errors,
+          card: existsSync(join(directory, "PROOF.md")),
+          json: existsSync(join(directory, "proof.json")),
+          xml: existsSync(join(directory, "proof.junit.xml")),
+        },
+      }
+    } else {
+      reply = { parsed: run(action.Parse.args) }
+    }
     app.replies.push(reply)
     return reply
   },
@@ -169,12 +231,13 @@ export default test<Action, { actions: Action[] }, { cli: typeof cliHost }>({
   id: "proofkit-cli-parse",
   description:
     "The CLI argument parser sets proof options, defaults, and rejects bad values, and the exit code follows the verdict, with partial failing only on request",
-  maxSteps: 34,
+  maxSteps: 40,
   hosts: { cli: cliHost },
   state: () => ({ actions: [] }),
   choices: () => [
     ...cases.map((item) => choice<Action>({ Parse: item })),
     ...exits.map((item) => choice<Action>({ Exit: { name: item.name } })),
+    ...finishes.map((item) => choice<Action>({ Finish: { name: item.name } })),
   ],
   act(w, action) {
     w.state.actions.push(action)
@@ -188,6 +251,21 @@ export default test<Action, { actions: Action[] }, { cli: typeof cliHost }>({
           const row = exits.find((item) => item.name === action.Exit.name)!
           expect(reply.code, `exit code: ${row.name}`).toEqual(row.code)
         }
+        return
+      }
+      if ("Finish" in action) {
+        if (!("finish" in reply)) return
+        const row = finishes.find((item) => item.name === action.Finish.name)!
+        const seen = reply.finish
+        expect(seen.code, `${row.name}: exit code`).toEqual(row.code)
+        expect(seen.card, `${row.name}: card written`).toEqual(true)
+        expect(seen.json, `${row.name}: proof.json written`).toEqual(true)
+        expect(seen.lines[0], `${row.name}: verdict line`).toEqual(`${row.verdict.toUpperCase()}: summary for ${row.verdict}`)
+        expect(seen.lines.some((line) => line.startsWith("card: ")), `${row.name}: card line`).toEqual(true)
+        expect(seen.lines.some((line) => line.startsWith("junit: ")), `${row.name}: junit line`).toEqual(row.junitLine)
+        expect(seen.errors.some((line) => line.startsWith("junit error: ")), `${row.name}: junit error`).toEqual(row.junitError)
+        expect(seen.lines.some((line) => line.startsWith("exit: ")), `${row.name}: gate line`).toEqual(row.gateNote)
+        expect(seen.xml, `${row.name}: XML written`).toEqual(row.junit === "writable")
         return
       }
       if (!("Parse" in action) || !("parsed" in reply)) return
