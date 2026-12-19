@@ -27,6 +27,17 @@ apply to it.
 
   This installs package `proofkit` into your global OpenCode configuration and loads plugin id `proofkit`, the
   `/proof` command, and tools `proofkit_proof`, `proofkit_tear`, and `proofkit_strobe`.
+- **Pin a release** (the same form, with a tag instead of the branch):
+
+  ```sh
+  opencode plugin add github:wink-/opencode-proofkit#v0.1.6
+  ```
+
+  The installer writes that exact string to `plugins` and resolves it to the tag's commit. It needs no SSH
+  key: the public repository is fetched over HTTPS. It is an npm install of the package and its dependencies
+  into `$XDG_CACHE_HOME/opencode/npm/` (334 packages, about 925 MB, 42–72 s here). Do not write
+  `…opencode-proofkit@v0.1.6`: that is tried over SSH and fails.
+  Checked with OpenCode 2.6.4 and 2.6.3 on Linux arm64, Dec 19 2026 (see the table below).
 - **Local development:** clone the repository and run `bun install`. With this checkout open in OpenCode, the
   plugin is auto-discovered from `.opencode/plugins/proofkit/`, which re-exports the same `src/plugin.ts` entry
   the package exports. To load a checkout globally instead, add its absolute path to `plugins` in
@@ -395,6 +406,22 @@ Live-model runs used the stored Z.AI Coding Plan credential through `PROOFKIT_IM
 Name the model: without `PROOFKIT_MODEL` the host's default was `opencode/gemini-helium`, which failed with
 `Spend limit exhausted`. The Windows-machine observations (the npm Bun shim and the `strobe run` refusal) were not
 re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/builds/`, not `%LOCALAPPDATA%`.
+
+### Released tag `v0.1.6` in OpenCode, Dec 19 2026
+
+Everything below ran isolated: a wrapper with an empty environment (`env -i`), its own `HOME` and `XDG_*`
+directories in a temporary location, and `serve --hostname 127.0.0.1 --port <its own>`. No credentials existed
+in it. The released tag was checked on both an OpenCode 2.6.4 and an OpenCode 2.6.3 build, on Linux arm64.
+
+| Scenario | Result |
+|---|---|
+| `opencode plugin add github:wink-/opencode-proofkit#v0.1.6` with an OpenCode **2.6.4** build, and with an OpenCode **2.6.3** build | exit 0 both times (42 s and 72 s). The installer wrote `"plugins": ["github:wink-/opencode-proofkit#v0.1.6"]` and installed `proofkit` 0.1.6 under `$XDG_CACHE_HOME/opencode/npm/git-opencode-proofkit-…/node_modules/proofkit` (334 packages, 925 MB); its lock resolves the package to `…opencode-proofkit.git#67a35595b4a3487fa426842eb9c678cd0f860392`, the commit the tag points at |
+| Isolated **2.6.4** server with that install (`127.0.0.1:42646`) | `/api/plugin`: `id: proofkit`, source `package`, target `github:wink-/opencode-proofkit#v0.1.6`, version `67a3559…`, state `active`; the log has `loading plugin id=github:wink-/opencode-proofkit#v0.1.6`. `/api/command` lists `proof`. `POST /api/session/{id}/command {name: proof}` → 204, and a `PARTIAL` card in the scratch repository (`split.tear.ts` passed 50/50 runs). The agent then read the card and reported "Verdict: PARTIAL … Nothing failed"; the session ended `succeeded`, on the anonymous `opencode/big-pickle` without credentials (about 2 300 tokens, reasoning included) |
+| The three tools on that server, as the agent sees them | asked for its `proofkit_*` tools, the agent (the anonymous `opencode/big-pickle`, no credentials, about 2 000 tokens, reasoning included) listed `proofkit_proof`, `proofkit_strobe` and `proofkit_tear`, then ran `proofkit_tear` with `split.tear.ts`: `split.tear.ts: pass (50/50 runs passed)` |
+| The same server check on an OpenCode **2.6.3** build (`127.0.0.1:42647`) | `/api/plugin` active from the same commit, `/api/command` has `proof`, `/proof` wrote a `PARTIAL` card. The listing fills in a moment after the port answers: asked at once it was still empty, settled about a second later |
+| The `#main` form, and the `@` form | `plugin add github:wink-/opencode-proofkit#main` exit 0 (45 s), written as given, resolved to `main`'s head `67a3559…`, today the tag's own commit. `github:wink-/opencode-proofkit@v0.1.6` fails at once: the installer tries it over SSH (`Permission denied (publickey)` without a key). The `#` form needs no key |
+| Isolation, before and after | each isolated server had no inherited `OPENCODE_*` variable and wrote its database and log into its own root; the test host's existing OpenCode server stayed the same process on the same port; its configuration files had the same sha256 (content never read or printed); no `opencode-proofkit` was installed into it; every isolated root was deleted afterwards |
+| One installer stall | one of four `plugin add` runs on the 2.6.4 build (the first `#main` attempt) did not return: after the install it sat idle with one TLS connection open for over ten minutes. Killed, and the retry finished in 45 s. A matter of the installer, not of the package |
 
 ## Known limits
 
