@@ -38,6 +38,9 @@ fi
 if is_true "${PROOF_JUNIT:-}"; then
   args+=(--junit proof.junit.xml)
 fi
+if is_true "${PROOF_FAIL_ON_PARTIAL:-}"; then
+  args+=(--fail-on-partial)
+fi
 
 set +e
 output=$(bun "$ACTION_ROOT/src/cli.ts" "${args[@]}" 2>&1)

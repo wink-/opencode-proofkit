@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `--fail-on-partial` for `bun run proof`, and `fail_on_partial` for the GitHub Action (default `false`):
+  a `PARTIAL` proof then exits 1, as a failed one does. The verdict, the card, `proof.json` and any JUnit XML
+  are unchanged and written before the exit; the action's `exit-code` output carries the effective code, and
+  the sticky comment still posts the `PARTIAL` card. The example workflow documents the input and leaves it
+  off.
+
+### Changed
+
+- README, Known limits: GitHub Actions did not show the uploaded JUnit XML as a native test-results view in a
+  probe on 2026-12-19. The XML stays available as an artifact for third-party or custom reporters.
+
 ## [0.1.2] - 2026-12-19
 
 ### Added
