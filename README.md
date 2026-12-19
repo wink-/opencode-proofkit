@@ -7,7 +7,9 @@ what failed. The card says what was checked, what was not, and never claims more
 
 Built on Anomaly's opencode v2 SDK and plugin API, [tear](https://github.com/anomalyco/tear) (deterministic
 model tests) and [strobe](https://github.com/anomalyco/strobe) (statistical performance verdicts). All
-MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors.
+MIT-licensed. Versions are pinned on purpose: opencode ships breaking SDK changes between minors. Current pin:
+`@opencode/plugin`, `@opencode/schema`, and `@opencode/sdk` **2.6.4**. proofkit is server-only, with no GUI/TUI
+part, so the OpenCode 2.6.4 GUI contract 1.22 does not apply.
 
 ## Install
 
@@ -152,7 +154,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | `bun run test` with 2.6.4 types | 14 tests, 50/50 runs each (700/700) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
-| Isolated OpenCode **2.6.4** server + package plugin | see the install check below |
+| Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
 | `bun run models` / `bun run agents-check` | 10 free models on `opencode` / 7 agents |
 
 The strobe comparisons on the 2-core VM took 10–29 s and returned `same (±2%) (warned)` in some runs and
