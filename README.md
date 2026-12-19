@@ -30,14 +30,14 @@ apply to it.
 - **Pin a release** (the same form, with a tag instead of the branch):
 
   ```sh
-  opencode plugin add github:wink-/opencode-proofkit#v0.1.6
+  opencode plugin add github:wink-/opencode-proofkit#v0.1.7
   ```
 
   The installer writes that exact string to `plugins` and resolves it to the tag's commit. It needs no SSH
   key: the public repository is fetched over HTTPS. It is an npm install of the package and its dependencies
-  into `$XDG_CACHE_HOME/opencode/npm/` (334 packages, about 925 MB, 42–72 s here). Do not write
-  `…opencode-proofkit@v0.1.6`: that is tried over SSH and fails.
-  Checked with OpenCode 2.6.4 and 2.6.3 on Linux arm64, Dec 19 2026 (see the table below).
+  into `$XDG_CACHE_HOME/opencode/npm/` (229 packages, about 400 MB, 39–58 s here). Do not write
+  `…opencode-proofkit@v0.1.7`: that is tried over SSH and fails.
+  Checked with OpenCode 2.6.4 and 2.6.3 on Linux arm64, Dec 19 2026 (see the two tables below).
 - **Local development:** clone the repository and run `bun install`. With this checkout open in OpenCode, the
   plugin is auto-discovered from `.opencode/plugins/proofkit/`, which re-exports the same `src/plugin.ts` entry
   the package exports. To load a checkout globally instead, add its absolute path to `plugins` in
@@ -223,8 +223,9 @@ tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1)
 [`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2),
 [`v0.1.3`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3),
 [`v0.1.4`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.4),
-[`v0.1.5`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.5) and
-[`v0.1.6`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.6) were released this way:
+[`v0.1.5`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.5),
+[`v0.1.6`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.6) and
+[`v0.1.7`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.7) were released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
    latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
@@ -438,6 +439,26 @@ in it. The released tag was checked on both an OpenCode 2.6.4 and an OpenCode 2.
 | The `#main` form, and the `@` form | `plugin add github:wink-/opencode-proofkit#main` exit 0 (45 s), written as given, resolved to `main`'s head `67a3559…`, today the tag's own commit. `github:wink-/opencode-proofkit@v0.1.6` fails at once: the installer tries it over SSH (`Permission denied (publickey)` without a key). The `#` form needs no key |
 | Isolation, before and after | each isolated server had no inherited `OPENCODE_*` variable and wrote its database and log into its own root; the test host's existing OpenCode server stayed the same process on the same port; its configuration files had the same sha256 (content never read or printed); no `opencode-proofkit` was installed into it; every isolated root was deleted afterwards |
 | One installer stall | one of four `plugin add` runs on the 2.6.4 build (the first `#main` attempt) did not return: after the install it sat idle with one TLS connection open for over ten minutes. Killed, and the retry finished in 45 s. A matter of the installer, not of the package |
+
+### Released tag `v0.1.7` in OpenCode, Dec 19 2026
+
+Everything below ran isolated: a wrapper with an empty environment (`env -i`), its own `HOME` and `XDG_*`
+directories in a temporary location, and `serve --hostname 127.0.0.1 --port <its own>`. No credentials existed
+in it. The released tag was checked on both an OpenCode 2.6.4 and an OpenCode 2.6.3 build, on Linux arm64, each
+build in one run from a clean root.
+
+| Scenario | Result |
+|---|---|
+| `opencode plugin add github:wink-/opencode-proofkit#v0.1.7` with an OpenCode **2.6.4** build, and with an OpenCode **2.6.3** build | exit 0 (58 s and 44 s): `Plugin "github:wink-/opencode-proofkit#v0.1.7" installed and added to …/opencode/opencode.json`. The configuration holds `"plugins": ["github:wink-/opencode-proofkit#v0.1.7"]`; `proofkit` 0.1.7 is installed under `$XDG_CACHE_HOME/opencode/npm/git-opencode-proofkit-…/node_modules/proofkit` (229 packages, about 400 MB), and its `package-lock.json` resolves the package to `…opencode-proofkit.git#8c5a0b133bca70f01395c28ca6342536a0735b49`, the commit the tag points at |
+| Isolated **2.6.4** server with that install (`127.0.0.1`, on a port of its own) | `GET /api/plugin`: `id: proofkit`, source `package`, target `github:wink-/opencode-proofkit#v0.1.7`, version `8c5a0b133bca70f01395c28ca6342536a0735b49`, state `active`, and the only plugin on the server that is not one of OpenCode's own; the log has `loading plugin id=github:wink-/opencode-proofkit#v0.1.7`. `GET /api/command` lists `proof` (beside `automation`, `goal`, `init` and `review`). `POST /api/session/{id}/command` with `{"name":"proof","text":""}` → 204, and `PROOF.md` and `proof.json` were there at once: **`PARTIAL`**, `split.tear.ts` passed 50/50 runs (200 steps) |
+| The turn that `/proof` starts on that server | the command's text reached the session as its user message (`PARTIAL: Some checks passed; … The proof card is at …/PROOF.md. What to do next depends on the verdict: …`). The agent (the anonymous `opencode/big-pickle`, no credentials) read `PROOF.md` and answered "**Verdict:** PARTIAL (nothing failed) … `split.tear.ts` passed (1 file, 50/50 runs, 200 steps total) … No fixes needed based on this card. I haven’t added any tests or benches." The turn ended 25 s later with the session `idle`, outcome `succeeded` |
+| The three tools on that server, as the agent sees them | asked through `POST /api/session/{id}/prompt` for its `proofkit_*` tools, in a turn of its own: it searched the Code Mode catalog, which lists `tools.proofkit_proof`, `tools.proofkit_strobe` and `tools.proofkit_tear` with their signatures; it ran `tools.proofkit_tear({ file: "split.tear.ts" })` → `split.tear.ts: pass (50/50 runs passed)`; and it answered, in two lines, `proofkit_ tools: proofkit_proof, proofkit_strobe, proofkit_tear` / `proofkit_tear(split.tear.ts): pass (50/50 runs passed)`. 40 s, outcome `succeeded` |
+| The same on an OpenCode **2.6.3** build | `/api/plugin` active from the same commit, again the only plugin that is not OpenCode's own; `/api/command` lists `proof`; the command returned 204 and wrote a **`PARTIAL` card** at once (`split.tear.ts` passed 50/50 runs). The agent read the card and answered "**Verdict (from `PROOF.md`): PARTIAL** — some checks passed; others were not assessed. Nothing failed. …". Asked for its tools in a turn of its own, it found the same three catalog entries, and `tools.proofkit_tear({ file: "split.tear.ts" })` gave `split.tear.ts: pass (50/50 runs passed)`. Both turns ended `idle`, outcome `succeeded` (35 s each) |
+| The `#main` form, and the `@` form | `plugin add github:wink-/opencode-proofkit#main` (2.6.4 build): exit 0 (39 s), written as given, `proofkit` 0.1.7, resolved to `main`'s head `8c5a0b1…`, today the tag's own commit. `github:wink-/opencode-proofkit@v0.1.7` fails at once: the installer tries it over SSH (`git@github.com: Permission denied (publickey)` without a key) and writes no configuration. The `#` form needs no key |
+| Isolation, before and after | each isolated server ran with exactly its wrapper's variables (its `HOME`, four `XDG_*` directories, `TMPDIR` and `PATH`, plus the shell's `PWD`), none of them `OPENCODE_*`; it wrote its database and log into its own root and listened on one socket, its own port. The test host's existing OpenCode server stayed the same process on the same port; its configuration files had the same sha256 (content never read or printed); no `opencode-proofkit` was installed into it. Every isolated root was deleted afterwards |
+| Where the server is started | OpenCode loads project plugins from the server's working directory. In an earlier pass of this verification the server was started in a checkout of this repository while the package was installed: `/api/plugin` then listed a `local` proofkit beside the `package` one, and the package's state was `failed`, `Duplicate plugin ID: proofkit`. Started in a directory without a project plugin, the package was the only proofkit |
+| How the sessions above were read | `GET /api/session/{id}/message`: a turn's end is its `idle` message (`outcome: succeeded`); a tool call keeps its result in `state.content`, and a Code Mode call lists the tools it ran, with their status, in `state.metadata.toolCalls`. The rows above quote those, not only what the agent wrote |
+| One installer failure that was the disk's | one `#main` install on the 2.6.4 build failed with `EDQUOT` (disk quota exceeded on write): the temporary filesystem still held the earlier isolated installs, about 1 GB each, and had 1.3 GB free. Retried after removing them, it installed (58 s). A matter of the disk, not of the package |
 
 ## Known limits
 
