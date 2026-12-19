@@ -135,9 +135,16 @@ tags, and [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.
 `workflow_dispatch` with a `tag` input validates the same checks but creates no release.
 
 The preflight has two modes. Without a tag it is the branch check and passes while an `## [Unreleased]` section
-sits at the top of the changelog, which is where work in progress goes. With a tag (`--tag`, or
-`GITHUB_REF_NAME` on a tag push) the checkout must be exactly that release, so an `Unreleased` section fails the
-check: move it into a `## [<version>] - <date>` heading before tagging.
+sits at the top of the changelog, which is where work in progress goes. With a tag the checkout must be exactly
+that release, so an `Unreleased` section fails the check: move it into a `## [<version>] - <date>` heading
+before tagging. A tag comes from `--tag`, or from the environment, but only when the environment clearly says
+so: `GITHUB_REF_TYPE` is `tag`, or `GITHUB_REF` lies under `refs/tags/`. On a branch push or a pull request
+(`GITHUB_REF_NAME` is `main` or `<n>/merge`) the ref name is ignored. Set on its own, `GITHUB_REF_NAME=<vX.Y.Z>`
+still names a tag, for running the release check by hand.
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `bun run release:check` on every pull request
+and push to `main`. There it is the branch check: `package.json`, the latest released changelog heading, the
+release link and the plugin metadata must agree, and an `Unreleased` section is allowed.
 
 This repository runs its own action on pull requests and pushes to `main` in
 [`.github/workflows/proof.yml`](.github/workflows/proof.yml), using the local action (`uses: ./`), posting a sticky
@@ -231,8 +238,13 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | `bun run proof --dir <scratch repo> --junit out/proof.junit.xml` on a failing, a passing and a broken tear test | `FAILED`, exit 1; the XML has `<failure>` on the failing test with its message, step and replay command, `<error>` for the file tear could not read, the passing test with counts, and a skipped strobe placeholder; `out/` was created |
 | same with `--junit <a regular file>/proof.junit.xml` | exit 3 and `junit error: could not write …` on stderr; card and verdict unchanged |
 | `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=<scratch repo>` and `PROOF_JUNIT=true`, run from another directory | exit 1 (`FAILED`); outputs `verdict=failed`, `exit-code=1`, `junit=<scratch repo>/proof.junit.xml` beside the card. With `PROOF_JUNIT=false`: `junit=` empty |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.1, tag not checked, with `## [Unreleased]` at the top of `CHANGELOG.md` |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.1] heading before tagging v0.1.1` |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.2, tag not checked (the branch check) |
+| `bun run release:check -- --tag v0.1.2` | `Release preflight: ok`, tag v0.1.2 |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.2` |
+| `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
+| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.2`, `GITHUB_REF_NAME=v0.1.2`) | ok, tag v0.1.2; with `refs/tags/v0.1.1` instead it fails with the tag mismatch |
+| `GITHUB_REF_NAME=v0.1.2 bun run release:check`, nothing else set | ok, tag v0.1.2: a bare ref name still names a tag |
+| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.2] heading before tagging v0.1.2`; then ok, exit 0 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -303,7 +315,7 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 - **proofkit's own logic has tear tests, with gaps.** `tests/` covers the verdict table, strobe result status
   folding, verdict-cell classification, worst-status selection, tear JSON-line and strobe report parsing from
   recorded/synthetic output, CLI argument parsing, card rendering, JUnit XML rendering and escaping, git base
-  detection, file discovery, release preflight, the three
+  detection, file discovery, release preflight (metadata, and which environments count as a tag), the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
   the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, and embedded-host helpers (timeouts,
@@ -334,7 +346,7 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
 | `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, JUnit XML, release preflight, and the GitHub Action |
-| `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
+| `.github/workflows/ci.yml` | Linux CI: frozen install, release preflight, typecheck, proofkit's own tear tests |
 | `.github/workflows/proof.yml` | Self-proof: runs the local action on PRs and pushes to `main`, summarizes the verdict, uploads the card and `proof.junit.xml` |
 | `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict`, `exit-code`, and `junit` |
 | `src/action-comment.ts` | Sticky PR comment helper: verdict, stats, run link, card excerpt; safe skips |
@@ -378,5 +390,6 @@ PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 
 Run logs are not kept in the repository. Most of the runs in the tables above left one in `spikes/*.log` on the
 machine they ran on; the `ms` slowdown run and the `interpreter` run left none.
 
-CI (`.github/workflows/ci.yml`) runs `bun run check` and `bun run test` on Ubuntu with Bun 1.4.5; it does not fetch
+CI (`.github/workflows/ci.yml`) runs `bun run release:check`, `bun run check` and `bun run test` on Ubuntu with Bun 1.4.5,
+on pull requests and pushes to `main`; it does not fetch
 the fixtures or run a model.

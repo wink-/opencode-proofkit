@@ -1,13 +1,15 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
-import { changelogNotes, checkRelease } from "../src/release-check"
+import { checkRelease, envTag } from "../src/release-check"
 
 const root = mkdtempSync(join(tmpdir(), "proofkit-release-"))
 process.once("exit", () => rmSync(root, { recursive: true, force: true }))
-const workflow = readFileSync(fileURLToPath(new URL("../.github/workflows/release.yml", import.meta.url)), "utf8")
+const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), "utf8")
+const workflow = read("release.yml")
+const ci = read("ci.yml")
 
 const BASE_CHANGELOG = `# Changelog
 
@@ -64,13 +66,20 @@ function writeFixture(directory: string, fixture: Fixture): void {
   writeFileSync(join(directory, "CHANGELOG.md"), fixture.changelog ?? BASE_CHANGELOG)
 }
 
+// The environments GitHub Actions sets for the three events proofkit cares about.
+const TAG_PUSH = { GITHUB_REF_TYPE: "tag", GITHUB_REF: "refs/tags/v0.1.1", GITHUB_REF_NAME: "v0.1.1" }
+const PULL_REQUEST = { GITHUB_REF_TYPE: "branch", GITHUB_REF: "refs/pull/12/merge", GITHUB_REF_NAME: "12/merge" }
+const PUSH_MAIN = { GITHUB_REF_TYPE: "branch", GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main" }
+
 type Scenario = {
   name: string
   fixture?: Fixture
-  // An explicit tag; null (the default) means "no tag, ignore GITHUB_REF_NAME".
+  // An explicit tag; null (the default) means "no tag, ignore the environment".
   tag?: string | null
-  // A tag that arrives through the environment instead of --tag.
-  envTag?: string
+  // Variables the environment supplies instead of --tag. All three GITHUB_REF* variables are replaced.
+  env?: Record<string, string>
+  // The tag the check is expected to report, when the environment supplies it.
+  showsTag?: string | null
   ok?: boolean
   error?: string
   notes?: string
@@ -92,31 +101,87 @@ const scenarios: Scenario[] = [
   },
   // An Unreleased section is fine on a branch, but a checkout that is tagged must be exactly that release.
   { name: "unreleased-tag", fixture: { changelog: UNRELEASED_CHANGELOG }, tag: "v0.1.1", error: "Unreleased section; move it into the [0.1.1] heading before tagging v0.1.1" },
-  { name: "unreleased-env-tag", fixture: { changelog: UNRELEASED_CHANGELOG }, envTag: "v0.1.1", error: "Unreleased" },
   { name: "unreleased-dev-ok", fixture: { changelog: UNRELEASED_CHANGELOG }, ok: true, notes: "Sticky PR comment reporter" },
   { name: "tag-mismatch", tag: "v0.1.0", error: "does not match package version" },
   { name: "tag-bad-format", tag: "0.1.1", error: "is not v<semver>" },
   { name: "missing-server-export", fixture: { removeServerExport: true }, error: 'exports["./server"] is missing' },
   { name: "local-name-mismatch", fixture: { localName: "other-plugin" }, error: "differs from package.json" },
   { name: "missing-link", fixture: { changelog: BASE_CHANGELOG.replace("[0.1.1]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1\n", "") }, error: "missing the [0.1.1]: release link" },
+  // A tag push is a release, wherever the runner says so.
+  { name: "env-tag-push-ok", env: TAG_PUSH, showsTag: "v0.1.1", ok: true, notes: "Sticky PR comment reporter" },
+  {
+    name: "env-tag-push-unreleased",
+    env: TAG_PUSH,
+    fixture: { changelog: UNRELEASED_CHANGELOG },
+    showsTag: "v0.1.1",
+    error: "Unreleased section; move it into the [0.1.1] heading before tagging v0.1.1",
+  },
+  {
+    name: "env-tag-push-mismatch",
+    env: { ...TAG_PUSH, GITHUB_REF: "refs/tags/v0.1.0", GITHUB_REF_NAME: "v0.1.0" },
+    showsTag: "v0.1.0",
+    error: "does not match package version",
+  },
+  // On a pull request and on a branch push the ref name is not a tag: the branch check runs, Unreleased and all.
+  { name: "env-pull-request", env: PULL_REQUEST, fixture: { changelog: UNRELEASED_CHANGELOG }, showsTag: null, ok: true, notes: "Sticky PR comment reporter" },
+  { name: "env-push-branch", env: PUSH_MAIN, fixture: { changelog: UNRELEASED_CHANGELOG }, showsTag: null, ok: true, notes: "Sticky PR comment reporter" },
+  // Without GITHUB_REF_TYPE or GITHUB_REF, GITHUB_REF_NAME alone still names the tag (the documented local usage).
+  { name: "env-name-only", env: { GITHUB_REF_NAME: "v0.1.1" }, fixture: { changelog: UNRELEASED_CHANGELOG }, showsTag: "v0.1.1", error: "Unreleased section; move it into the [0.1.1] heading before tagging v0.1.1" },
+  { name: "env-ref-tags-only", env: { GITHUB_REF: "refs/tags/v0.1.1" }, showsTag: "v0.1.1", ok: true, notes: "Sticky PR comment reporter" },
+  // The ref wins over the type when they disagree: refs/heads/... is never a tag.
+  { name: "env-type-tag-branch-ref", env: { GITHUB_REF_TYPE: "tag", GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main" }, fixture: { changelog: UNRELEASED_CHANGELOG }, showsTag: null, ok: true },
 ]
 
-type Action = { Check: { name: string } } | { Workflow: {} }
+// What `envTag` reads from an environment, checked on its own.
+const refShapes: { name: string; env: Record<string, string>; tag: string | null }[] = [
+  { name: "tag push", env: TAG_PUSH, tag: "v0.1.1" },
+  { name: "pull request", env: PULL_REQUEST, tag: null },
+  { name: "push to branch", env: PUSH_MAIN, tag: null },
+  { name: "workflow dispatch", env: { GITHUB_REF_TYPE: "branch", GITHUB_REF: "refs/heads/feat/x", GITHUB_REF_NAME: "feat/x" }, tag: null },
+  { name: "local name only", env: { GITHUB_REF_NAME: "v0.1.1" }, tag: "v0.1.1" },
+  { name: "ref under refs/tags only", env: { GITHUB_REF: "refs/tags/v0.1.1" }, tag: "v0.1.1" },
+  { name: "type tag with ref only", env: { GITHUB_REF_TYPE: "tag", GITHUB_REF: "refs/tags/v0.1.2" }, tag: "v0.1.2" },
+  { name: "type tag without names", env: { GITHUB_REF_TYPE: "tag" }, tag: null },
+  { name: "type tag but branch ref", env: { GITHUB_REF_TYPE: "tag", GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main" }, tag: null },
+  { name: "name only, not a version", env: { GITHUB_REF_NAME: "main" }, tag: "main" },
+  { name: "upper-case type and padded name", env: { GITHUB_REF_TYPE: "TAG", GITHUB_REF_NAME: " v0.1.1 " }, tag: "v0.1.1" },
+  { name: "empty", env: {}, tag: null },
+]
+
+type Action = { Check: { name: string } } | { Ref: { name: string } } | { Workflow: {} }
 type Reply =
   | { kind: "check"; name: string; ok: boolean; version: string | null; tag: string | null; errors: string[]; notes: string }
-  | { kind: "workflow"; tags: boolean; write: boolean; verify: boolean; release: boolean; preflight: boolean; dispatch: boolean; releaseOnlyPush: boolean }
+  | { kind: "ref"; name: string; tag: string | null }
+  | {
+      kind: "workflow"
+      tags: boolean
+      write: boolean
+      verify: boolean
+      release: boolean
+      preflight: boolean
+      dispatch: boolean
+      releaseOnlyPush: boolean
+      ciPreflight: boolean
+      ciPullRequest: boolean
+      ciPushMain: boolean
+    }
 type App = { replies: Reply[] }
 type Snap = { count: number }
 
-// Runs `run` with one environment variable set, and puts the environment back afterwards.
-function withEnv<T>(name: string, value: string, run: () => T): T {
-  const before = process.env[name]
-  process.env[name] = value
+// Runs `run` with exactly the given GITHUB_REF* variables, and puts the environment back afterwards,
+// so an ambient runner environment cannot leak into a scenario (or the other way round).
+function withRefEnv<T>(vars: Record<string, string>, run: () => T): T {
+  const names = ["GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REF_TYPE"]
+  const before = names.map((name) => [name, process.env[name]] as const)
   try {
+    for (const name of names) delete process.env[name]
+    for (const [name, value] of Object.entries(vars)) process.env[name] = value
     return run()
   } finally {
-    if (before === undefined) delete process.env[name]
-    else process.env[name] = before
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 }
 
@@ -134,14 +199,20 @@ const releaseHost = host<App, Action, Reply, Snap>({
         preflight: workflow.includes("bun run release:check"),
         dispatch: workflow.includes("workflow_dispatch"),
         releaseOnlyPush: workflow.includes("if: github.event_name == 'push'"),
+        ciPreflight: ci.includes("- run: bun run release:check"),
+        ciPullRequest: /^ {2}pull_request:\s*$/m.test(ci),
+        ciPushMain: /branches: \[main\]/.test(ci),
       }
+    } else if ("Ref" in action) {
+      const shape = refShapes.find((item) => item.name === action.Ref.name)!
+      reply = { kind: "ref", name: shape.name, tag: envTag(shape.env) }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Check.name)!
       const directory = mkdtempSync(join(root, "case-"))
       writeFixture(directory, scenario.fixture ?? {})
-      // An env tag means --tag was not given, so the check reads GITHUB_REF_NAME itself.
-      const result = scenario.envTag
-        ? withEnv("GITHUB_REF_NAME", scenario.envTag, () => checkRelease({ root: directory }))
+      // An env scenario means --tag was not given, so the check reads the environment itself.
+      const result = scenario.env
+        ? withRefEnv(scenario.env, () => checkRelease({ root: directory }))
         : checkRelease({ root: directory, tag: scenario.tag === undefined ? null : scenario.tag })
       reply = {
         kind: "check",
@@ -161,11 +232,16 @@ const releaseHost = host<App, Action, Reply, Snap>({
 
 export default test<Action, { calls: number }, { release: typeof releaseHost }>({
   id: "proofkit-release-preflight",
-  description: "Release preflight validates package/changelog/tag/plugin metadata, allows Unreleased only without a tag, and the release workflow is wired correctly",
-  maxSteps: 17,
+  description:
+    "Release preflight validates package/changelog/tag/plugin metadata, allows Unreleased only without a tag, reads a tag from the environment only on a tag push, and the release and CI workflows run it correctly",
+  maxSteps: 32,
   hosts: { release: releaseHost },
   state: () => ({ calls: 0 }),
-  choices: () => [...scenarios.map((scenario) => choice<Action>({ Check: { name: scenario.name } })), choice<Action>({ Workflow: {} })],
+  choices: () => [
+    ...scenarios.map((scenario) => choice<Action>({ Check: { name: scenario.name } })),
+    ...refShapes.map((shape) => choice<Action>({ Ref: { name: shape.name } })),
+    choice<Action>({ Workflow: {} }),
+  ],
   act(w, action) {
     w.state.calls += 1
     w.hosts.release.send(action)
@@ -180,23 +256,29 @@ export default test<Action, { calls: number }, { release: typeof releaseHost }>(
         expect(reply.preflight, "release workflow runs the preflight").toEqual(true)
         expect(reply.dispatch, "release workflow supports manual validation").toEqual(true)
         expect(reply.releaseOnlyPush, "release workflow only releases on tag push").toEqual(true)
-      } else {
-        const scenario = scenarios.find((item) => item.name === reply.name)!
-        expect(reply.ok, `${reply.name}: ok`).toEqual(scenario.ok ?? false)
-        if (scenario.error) {
-          expect(reply.errors.some((error) => error.includes(scenario.error!)), `${reply.name}: error`).toEqual(true)
-        }
-        if (scenario.envTag) {
-          expect(reply.tag, `${reply.name}: tag read from GITHUB_REF_NAME`).toEqual(scenario.envTag)
-        }
-        if (scenario.ok) {
-          expect(reply.errors, `${reply.name}: no errors`).toEqual([])
-          expect(reply.version, `${reply.name}: version`).toEqual("0.1.1")
-          expect(reply.tag, `${reply.name}: tag`).toEqual(scenario.tag ?? null)
-          expect(reply.notes.includes(scenario.notes ?? ""), `${reply.name}: notes`).toEqual(true)
-          expect(reply.notes.includes("[0.1.1]:"), `${reply.name}: notes exclude link definitions`).toEqual(false)
-          expect(reply.notes.includes("Unreleased"), `${reply.name}: notes come from the released section`).toEqual(false)
-        }
+        expect(reply.ciPreflight, "CI runs the release preflight").toEqual(true)
+        expect(reply.ciPullRequest, "CI runs on pull requests").toEqual(true)
+        expect(reply.ciPushMain, "CI runs on pushes to main").toEqual(true)
+        return
+      }
+      if (reply.kind === "ref") {
+        const shape = refShapes.find((item) => item.name === reply.name)!
+        expect(reply.tag, `envTag, ${reply.name}`).toEqual(shape.tag)
+        return
+      }
+      const scenario = scenarios.find((item) => item.name === reply.name)!
+      expect(reply.ok, `${reply.name}: ok`).toEqual(scenario.ok ?? false)
+      const expectedTag = scenario.showsTag === undefined ? (scenario.tag ?? null) : scenario.showsTag
+      expect(reply.tag, `${reply.name}: tag`).toEqual(expectedTag)
+      if (scenario.error) {
+        expect(reply.errors.some((error) => error.includes(scenario.error!)), `${reply.name}: error`).toEqual(true)
+      }
+      if (scenario.ok) {
+        expect(reply.errors, `${reply.name}: no errors`).toEqual([])
+        expect(reply.version, `${reply.name}: version`).toEqual("0.1.1")
+        expect(reply.notes.includes(scenario.notes ?? ""), `${reply.name}: notes`).toEqual(true)
+        expect(reply.notes.includes("[0.1.1]:"), `${reply.name}: notes exclude link definitions`).toEqual(false)
+        expect(reply.notes.includes("Unreleased"), `${reply.name}: notes come from the released section`).toEqual(false)
       }
     })
   },
