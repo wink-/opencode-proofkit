@@ -28,9 +28,9 @@
   "dependencies": {
     "@anomaly/tear": "0.4.0",
     "@hona/strobe": "0.44.1",
-    "@opencode/plugin": "2.6.3",
-    "@opencode/schema": "2.6.3",
-    "@opencode/sdk": "2.6.3"
+    "@opencode/plugin": "2.6.4",
+    "@opencode/schema": "2.6.4",
+    "@opencode/sdk": "2.6.4"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
