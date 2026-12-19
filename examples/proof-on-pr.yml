@@ -1,0 +1,40 @@
+name: Proof
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # Strobe compares against a base commit, so fetch the history and remote refs.
+          fetch-depth: 0
+
+      - name: Run proofkit
+        id: proof
+        uses: wink-/opencode-proofkit@main
+        with:
+          directory: .
+          # Optional: force a base ref. Leave empty for origin/HEAD, origin/main, main, master.
+          # base: origin/main
+
+      - name: Write job summary
+        if: always()
+        run: |
+          echo "Proof verdict: ${{ steps.proof.outputs.verdict }} (exit ${{ steps.proof.outputs.exit-code }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload proof card
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-card
+          path: |
+            PROOF.md
+            proof.json
+          if-no-files-found: warn

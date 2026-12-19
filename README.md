@@ -49,6 +49,47 @@ apply to it.
 - **The agent that runs the fix loop must be allowed to edit.** The session's agent decides who fixes a
   failure; an agent whose permissions deny `edit` can only delegate.
 
+## GitHub Action
+
+Use the composite action from a caller workflow:
+
+```yaml
+name: Proof
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # strobe compares against a base commit
+      - name: Run proofkit
+        id: proof
+        uses: wink-/opencode-proofkit@main
+        with:
+          directory: .
+          # base: origin/main   # omit for origin/HEAD, origin/main, main, master detection
+      - name: Upload proof card
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-card
+          path: |
+            PROOF.md
+            proof.json
+          if-no-files-found: warn
+```
+
+Inputs: `directory` (default `.`), `base` (default empty = auto-detect), `no_base` (default `false`; forces
+`--no-base`), `runs` (default empty = tear default), `skip_tear` and `skip_strobe` (default `false`), and
+`bun_version` (default `1.4.5`). Outputs: `verdict` (`passed`, `failed`, `partial`, `inconclusive`, `unproven`,
+or `unknown`) and `exit-code` (0, 1, or 2). The action step exits with the proof CLI code; use `if: always()` on
+later steps that upload artifacts or write a summary. A complete caller workflow is in
+[`examples/proof-on-pr.yml`](examples/proof-on-pr.yml). Pin to a release tag instead of `@main` for reproducible CI.
+
 ## Verdicts
 
 | Verdict | Meaning | What `/proof` tells the agent |
@@ -126,11 +167,12 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | Command | Result |
 |---|---|
 | `bun run check` | passed |
-| `bun run test` | 14 tests, 50/50 runs each (700/700), about 14 s |
+| `bun run test` | 15 tests, 50/50 runs each (750/750), about 22 s |
 | `bun run fixtures` | cloned `ms`, `camelcase`, `escape-string-regexp` at the pinned commits; built `strobe-init` |
 | `bun run tools-check` (default `strobe-init`) | `proofkit_proof`: `PASSED` (tear 50/50; strobe `same (warned)`) in two runs and `INCONCLUSIVE` (strobe `unclear (warned)`) in another; `proofkit_tear`: pass 50/50; `proofkit_strobe`: `same (warned)` and `unclear (warned)` observed |
 | `bun run proof --dir spikes/repos/camelcase` | `PARTIAL`, exit 0: tear passed, no strobe configured |
-| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 19 model tests, 950/950 runs (5 fixture tests + 14 in `tests/`) |
+| `bash scripts/action-proof.sh` with `PROOF_DIRECTORY=spikes/repos/camelcase` | exit 0; outputs `verdict=partial`, `exit-code=0`; card `PARTIAL` |
+| `bun run proof --dir .` after `fixtures` | `PARTIAL`, exit 0: 20 model tests, 1000/1000 runs (5 fixture tests + 15 in `tests/`) |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
@@ -151,7 +193,7 @@ GUI/TUI part, so GUI contract 1.22 and Desktop scoped `Commands.Run` permissions
 | Command | Result |
 |---|---|
 | `bun run check` with 2.6.4 types | passed |
-| `bun run test` with 2.6.4 types | 14 tests, 50/50 runs each (700/700) |
+| `bun run test` with 2.6.4 types | 15 tests, 50/50 runs each (750/750) |
 | `PROOFKIT_IMPORT=opencode,zai-coding-plan PROOFKIT_MODEL=zai-coding-plan/glm-5.4 bun run host-check spikes/repos/camelcase` with 2.6.4 SDK | `/proof` registered; card `PARTIAL`; agent `session.execution.succeeded` in 18.8 s, 2 steps, tool `read`, cost 0 |
 | `bun run tools-check` with 2.6.4 SDK | `proofkit_proof` `PASSED` (tear 50/50; strobe `same (warned)`); `proofkit_tear` pass 50/50; `proofkit_strobe` `same (warned)` |
 | Isolated OpenCode **2.6.4** server + package plugin (`a48e475`) | `opencode plugin add github:wink-/opencode-proofkit#feat/opencode-2.6.4` exit 0; `/api/plugin` active; `/api/command` has `proof`; `/proof` wrote a `PARTIAL` card (`camelcase.tear.ts` 50/50, 1500 steps); `proofkit_tear` completed with `camelcase.tear.ts: pass (50/50 runs passed)` |
@@ -203,10 +245,11 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
   recorded/synthetic output, CLI argument parsing, card rendering, git base detection, file discovery, the three
   agent tools through a fake host with injected runners, the canonical plugin entry/local wrapper registration,
   `/proof` running in the session directory, Bun runtime resolution and missing-Bun errors, package exports and
-  the 2.6.4 dependency pin, and embedded-host helpers (timeouts, settling, model waits, execution/quiet events,
-  credential filtering) without real credentials or models. Live `runTear`/`runStrobeBench` success is covered by
-  `tools-check` and the OpenCode server smoke above; the real-model `embed`/`events-check`/`host-check` runs are
-  manual diagnostics, not tear tests. Tests do not cover spawning `opencode auth export`.
+  the 2.6.4 dependency pin, GitHub Action manifest/invocation behavior, and embedded-host helpers (timeouts,
+  settling, model waits, execution/quiet events, credential filtering) without real credentials or models. Live
+  `runTear`/`runStrobeBench` success is covered by `tools-check` and the OpenCode server smoke above; the
+  real-model `embed`/`events-check`/`host-check` runs are manual diagnostics, not tear tests. Tests do not cover
+  spawning `opencode auth export`.
 - **strobe keeps state outside the repository.** For each base it compares, it checks that commit out under
   `%LOCALAPPDATA%\strobe\builds\` on Windows (on Linux, `~/.local/share/strobe/builds/`) and registers it as a git
   worktree of the repository; experiments are kept under the same directory's `experiments/`.
@@ -228,8 +271,11 @@ re-tested. On Linux strobe kept its base checkout under `~/.local/share/strobe/b
 | `src/tools.ts` | The three agent tools |
 | `src/plugin.ts` | Canonical package server entry: registers plugin id `proofkit`, `/proof`, and the three tools |
 | `src/cli.ts` | Command-line entry (`bun run proof`) and argument parsing |
-| `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers and cards |
+| `tests/*.tear.ts` | Model tests for proofkit's own logic: verdicts, parsing, detection, tools, host helpers, cards, and the GitHub Action |
 | `.github/workflows/ci.yml` | Linux CI: frozen install, typecheck, proofkit's own tear tests |
+| `action.yml` | Composite GitHub Action: install Bun/dependencies, run the proof CLI, expose `verdict` and `exit-code` |
+| `scripts/action-proof.sh` | Action invocation script: input-to-argument mapping, output capture, exit-code propagation |
+| `examples/proof-on-pr.yml` | Caller workflow that runs proof on pull requests and uploads `PROOF.md`/`proof.json` |
 | `.opencode/plugins/proofkit/` | Local auto-discovery wrapper re-exporting `src/plugin.ts` (`server.ts` and its `package.json`) |
 | `src/credentials.ts`, `src/host.ts` | Import the CLI's credentials into an embedded host; wait for models, runs and quiet |
 | `src/embed.ts` | Embed opencode in-process and run one headless prompt |
