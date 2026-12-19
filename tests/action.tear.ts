@@ -131,11 +131,19 @@ type Reply =
       exampleHasUses: boolean
       exampleUploads: boolean
       exampleAlways: boolean
+      exampleComments: boolean
+      exampleCommentPermission: boolean
       selfProofLocal: boolean
       selfProofPermissions: boolean
       selfProofSummary: boolean
       selfProofUploads: boolean
       selfProofAlways: boolean
+      selfProofComments: boolean
+      selfProofCommentPermission: boolean
+      commentStepId: string
+      commentStepIf: string
+      commentStepRun: string
+      commentToken: string
     }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -147,6 +155,7 @@ const actionHost = host<App, Action, Reply, Snap>({
     if ("Manifest" in action) {
       const install = manifest.runs.steps.find((step) => String(step.run ?? "").includes("bun install"))
       const proof = manifest.runs.steps.find((step) => step.id === "proof")
+      const comment = manifest.runs.steps.find((step) => step.id === "comment")
       reply = {
         kind: "manifest",
         name: manifest.name,
@@ -161,11 +170,19 @@ const actionHost = host<App, Action, Reply, Snap>({
         exampleHasUses: example.includes("uses: wink-/opencode-proofkit@main"),
         exampleUploads: example.includes("actions/upload-artifact@v4") && example.includes("PROOF.md") && example.includes("proof.json"),
         exampleAlways: example.includes("if: always()"),
+        exampleComments: example.includes("comment: true"),
+        exampleCommentPermission: example.includes("pull-requests: write"),
         selfProofLocal: selfProof.includes("uses: ./"),
         selfProofPermissions: selfProof.includes("contents: read"),
         selfProofSummary: selfProof.includes("GITHUB_STEP_SUMMARY"),
         selfProofUploads: selfProof.includes("actions/upload-artifact@v4") && selfProof.includes("PROOF.md") && selfProof.includes("proof.json"),
         selfProofAlways: selfProof.includes("if: always()"),
+        selfProofComments: selfProof.includes("comment: true"),
+        selfProofCommentPermission: selfProof.includes("pull-requests: write"),
+        commentStepId: String(comment?.id ?? ""),
+        commentStepIf: String(comment?.if ?? ""),
+        commentStepRun: String(comment?.run ?? ""),
+        commentToken: String((comment?.env as Record<string, string> | undefined)?.GH_TOKEN ?? ""),
       }
     } else {
       const scenario = scenarios.find((item) => item.name === action.Run.name)!
@@ -222,11 +239,13 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.inputs, "action inputs").toEqual([
           "base",
           "bun_version",
+          "comment",
           "directory",
           "no_base",
           "runs",
           "skip_strobe",
           "skip_tear",
+          "token",
         ])
         expect(reply.inputDefaults["directory"], "directory default").toEqual(".")
         expect(reply.inputDefaults["base"], "base default").toEqual("")
@@ -235,22 +254,32 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.inputDefaults["skip_tear"], "skip_tear default").toEqual("false")
         expect(reply.inputDefaults["skip_strobe"], "skip_strobe default").toEqual("false")
         expect(reply.inputDefaults["bun_version"], "bun_version default").toEqual("1.4.5")
+        expect(reply.inputDefaults["comment"], "comment default").toEqual("false")
+        expect(reply.inputDefaults["token"], "token default").toEqual("")
         expect(reply.outputs, "action outputs").toEqual(["exit-code", "verdict"])
         expect(reply.outputValues, "action output values").toEqual([
           "${{ steps.proof.outputs.verdict }}",
           "${{ steps.proof.outputs.exit-code }}",
         ])
-        expect(reply.steps, "composite step count").toEqual(3)
+        expect(reply.steps, "composite step count").toEqual(4)
         expect(reply.installCommand, "install command").toEqual("bun install --frozen-lockfile")
         expect(reply.runStepId, "proof step id").toEqual("proof")
+        expect(reply.commentStepId, "comment step id").toEqual("comment")
+        expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
+        expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
+        expect(reply.commentToken.includes("inputs.token || github.token"), "comment token fallback").toEqual(true)
         expect(reply.exampleHasUses, "example uses the action").toEqual(true)
         expect(reply.exampleUploads, "example uploads the card").toEqual(true)
         expect(reply.exampleAlways, "example uploads on failure").toEqual(true)
+        expect(reply.exampleComments, "example enables comments").toEqual(true)
+        expect(reply.exampleCommentPermission, "example grants pull-requests write").toEqual(true)
         expect(reply.selfProofLocal, "self-proof uses the local action").toEqual(true)
         expect(reply.selfProofPermissions, "self-proof has read-only contents permission").toEqual(true)
         expect(reply.selfProofSummary, "self-proof writes a job summary").toEqual(true)
         expect(reply.selfProofUploads, "self-proof uploads the card").toEqual(true)
         expect(reply.selfProofAlways, "self-proof uploads on failure").toEqual(true)
+        expect(reply.selfProofComments, "self-proof enables comments").toEqual(true)
+        expect(reply.selfProofCommentPermission, "self-proof grants pull-requests write").toEqual(true)
       } else {
         const scenario = scenarios.find((item) => item.name === reply.name)!
         expect(reply.args, `${reply.name}: proof arguments`).toEqual(scenario.expectedArgs)

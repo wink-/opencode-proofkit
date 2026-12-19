@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Sticky PR comment reporter for the GitHub Action: opt-in `comment` input (default `false`) and optional
+  `token`; posts or updates one hidden-marker comment with the verdict, key stats, workflow-run link and a short
+  card excerpt. Callers need `pull-requests: write`; fork read-only tokens, non-PR events and missing tokens skip
+  the comment without failing the proof. Covered by `tests/comment.tear.ts` (create/update marker, safe skips).
+  The example and self-proof workflows enable it.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

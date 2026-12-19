@@ -34,6 +34,14 @@ inputs:
     description: "Bun version used to install and run proofkit."
     required: false
     default: "1.4.5"
+  comment:
+    description: "Post or update one sticky PR comment with the proof summary. Requires pull-requests: write for PR events."
+    required: false
+    default: "false"
+  token:
+    description: "GitHub token for the PR comment. Defaults to github.token. Fork PRs have read-only tokens; permission failures skip the comment."
+    required: false
+    default: ""
 
 outputs:
   verdict:
@@ -68,3 +76,17 @@ runs:
         PROOF_SKIP_STROBE: ${{ inputs.skip_strobe }}
         PROOF_ACTION_PATH: ${{ github.action_path }}
       run: 'bash "${{ github.action_path }}/scripts/action-proof.sh"'
+
+    - name: "Post proof comment"
+      id: "comment"
+      if: always()
+      shell: "bash"
+      env:
+        PROOF_COMMENT: ${{ inputs.comment }}
+        PROOF_DIRECTORY: ${{ inputs.directory }}
+        GH_TOKEN: ${{ inputs.token || github.token }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: 'bun "${{ github.action_path }}/src/action-comment.ts"'
