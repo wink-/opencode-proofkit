@@ -23,14 +23,32 @@ type Reply =
       commandNames: string[]
       commandDescription: string | undefined
     }
-  | { kind: "command"; prompt: PromptInput; cardExists: boolean; jsonExists: boolean; cardText: string }
-type App = { root: string; tools: ToolDef[]; commands: CommandDef[]; prompts: PromptInput[]; replies: Reply[] }
+  | {
+      kind: "command"
+      prompt: PromptInput
+      cardPath: string
+      cardExists: boolean
+      jsonExists: boolean
+      locationCardExists: boolean
+      sessionLookups: string[]
+      cardText: string
+    }
+type App = {
+  root: string
+  sessionRoot: string
+  tools: ToolDef[]
+  commands: CommandDef[]
+  prompts: PromptInput[]
+  sessionLookups: string[]
+  replies: Reply[]
+}
 type Snap = { count: number }
 
 const pluginHost = host<App, Action, Reply, Snap>({
   async open() {
     const root = mkdtempSync(join(tmpdir(), "proofkit-plugin-"))
-    const app: App = { root, tools: [], commands: [], prompts: [], replies: [] }
+    const sessionRoot = mkdtempSync(join(tmpdir(), "proofkit-plugin-session-"))
+    const app: App = { root, sessionRoot, tools: [], commands: [], prompts: [], sessionLookups: [], replies: [] }
     const ctx = {
       location: { directory: root },
       tool: {
@@ -46,6 +64,10 @@ const pluginHost = host<App, Action, Reply, Snap>({
         },
       },
       session: {
+        get: async (input: { sessionID: string }) => {
+          app.sessionLookups.push(input.sessionID)
+          return { location: { directory: sessionRoot } }
+        },
         prompt: async (input: PromptInput) => {
           app.prompts.push(input)
           return {}
@@ -70,13 +92,16 @@ const pluginHost = host<App, Action, Reply, Snap>({
       const command = app.commands[0]
       if (!command) throw new Error("proof command was not registered")
       await command.execute({ sessionID: "s1", prompt: { text: "/proof" }, delivery: "steer" })
-      const card = join(app.root, "PROOF.md")
-      const json = join(app.root, "proof.json")
+      const card = join(app.sessionRoot, "PROOF.md")
+      const json = join(app.sessionRoot, "proof.json")
       reply = {
         kind: "command",
         prompt: app.prompts.at(-1) ?? {},
+        cardPath: card,
         cardExists: existsSync(card),
         jsonExists: existsSync(json),
+        locationCardExists: existsSync(join(app.root, "PROOF.md")),
+        sessionLookups: app.sessionLookups,
         cardText: existsSync(card) ? readFileSync(card, "utf8") : "",
       }
     }
@@ -86,6 +111,7 @@ const pluginHost = host<App, Action, Reply, Snap>({
   observe: (app) => ({ count: app.replies.length }),
   close(app) {
     rmSync(app.root, { recursive: true, force: true })
+    rmSync(app.sessionRoot, { recursive: true, force: true })
   },
 })
 
@@ -111,18 +137,20 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
           "Run the model tests and the perf comparison, write PROOF.md, and report the verdict",
         )
       } else {
+        expect(reply.sessionLookups.at(-1), "command reads the session").toEqual("s1")
         expect(reply.prompt.sessionID, "prompt session").toEqual("s1")
         expect(reply.prompt.delivery, "prompt delivery").toEqual("steer")
         const text = String(reply.prompt.text ?? "")
         expect(text.startsWith("/proof\n\nUNPROVEN: Nothing was checked:"), "prompt starts with verdict").toEqual(true)
         expect(text.includes("this project has no tear tests and this project has no strobe bench"), "prompt summary").toEqual(true)
-        expect(text.includes("The proof card is at "), "prompt names card path").toEqual(true)
+        expect(text.includes(`The proof card is at ${reply.cardPath}`), "prompt names session card path").toEqual(true)
         expect(
           text.includes("- UNPROVEN: nothing was checked. Report that; add no tests or benches unless asked."),
           "prompt gives UNPROVEN guidance",
         ).toEqual(true)
-        expect(reply.cardExists, "PROOF.md written").toEqual(true)
-        expect(reply.jsonExists, "proof.json written").toEqual(true)
+        expect(reply.cardExists, "PROOF.md written in session directory").toEqual(true)
+        expect(reply.jsonExists, "proof.json written in session directory").toEqual(true)
+        expect(reply.locationCardExists, "plugin location is not used for the card").toEqual(false)
         expect(reply.cardText.startsWith("# Proof card\n\n**UNPROVEN.**"), "card says UNPROVEN").toEqual(true)
       }
     })

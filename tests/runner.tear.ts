@@ -29,7 +29,7 @@ const nonExec = makeDir("non-exec")
 makeBun(nonExec, "bun", false)
 const winBunExe = makeBun(winBin, "bun.exe")
 
-const cases: { name: string; args: Parameters<typeof bunPath>; expected: string }[] = [
+const cases: { name: string; args: Parameters<typeof bunPath>; expected?: string; errorIncludes?: string }[] = [
   { name: "current-bun", args: ["/usr/local/bin/bun", empty, "linux"], expected: "/usr/local/bin/bun" },
   { name: "current-bun-exe", args: ["/tools/bun.exe", empty, "win32"], expected: "/tools/bun.exe" },
   {
@@ -53,14 +53,14 @@ const cases: { name: string; args: Parameters<typeof bunPath>; expected: string 
     expected: winBunExe,
   },
   {
-    name: "falls-back-to-current",
+    name: "throws-when-bun-missing",
     args: ["/home/ubuntu/.opencode/bin/opencode", empty, "linux"],
-    expected: "/home/ubuntu/.opencode/bin/opencode",
+    errorIncludes: "Bun was not found on PATH",
   },
 ]
 
 type Action = { Resolve: { name: string } }
-type Reply = { name: string; result: string }
+type Reply = { name: string; result: string | null; error: string | null }
 type App = { replies: Reply[] }
 type Snap = { count: number }
 
@@ -68,7 +68,14 @@ const runnerHost = host<App, Action, Reply, Snap>({
   open: () => ({ replies: [] }),
   act(app, action) {
     const item = cases.find((candidate) => candidate.name === action.Resolve.name)!
-    const reply = { name: action.Resolve.name, result: bunPath(...item.args) }
+    let result: string | null = null
+    let error: string | null = null
+    try {
+      result = bunPath(...item.args)
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : String(caught)
+    }
+    const reply = { name: action.Resolve.name, result, error }
     app.replies.push(reply)
     return reply
   },
@@ -77,7 +84,7 @@ const runnerHost = host<App, Action, Reply, Snap>({
 
 export default test<Action, { calls: number }, { runner: typeof runnerHost }>({
   id: "proofkit-runner-bun-path",
-  description: "Tool runtime resolution keeps Bun when already running under it and otherwise finds bun on PATH",
+  description: "Tool runtime resolution keeps Bun when already running under it, finds bun on PATH, and fails clearly without it",
   maxSteps: 12,
   hosts: { runner: runnerHost },
   state: () => ({ calls: 0 }),
@@ -88,8 +95,14 @@ export default test<Action, { calls: number }, { runner: typeof runnerHost }>({
   },
   check(w) {
     w.apps.runner.replies.forEach((reply) => {
-      const expected = cases.find((item) => item.name === reply.name)!.expected
-      expect(reply.result, `bunPath ${reply.name}`).toEqual(expected)
+      const item = cases.find((candidate) => candidate.name === reply.name)!
+      if (item.errorIncludes) {
+        expect(reply.result, `bunPath ${reply.name} result`).toEqual(null)
+        expect(reply.error?.includes(item.errorIncludes), `bunPath ${reply.name} error`).toEqual(true)
+      } else {
+        expect(reply.result, `bunPath ${reply.name}`).toEqual(item.expected ?? null)
+        expect(reply.error, `bunPath ${reply.name} error`).toEqual(null)
+      }
     })
   },
 })

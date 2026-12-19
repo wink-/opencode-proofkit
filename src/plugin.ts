@@ -17,7 +17,11 @@ export default Plugin.define({
         name: "proof",
         description: "Run the model tests and the perf comparison, write PROOF.md, and report the verdict",
         execute: async ({ sessionID, prompt, delivery }) => {
-          const report = await proof({ directory: ctx.location.directory })
+          // Run in the session's directory, not only the plugin instance's location: a session may be
+          // opened in a subdirectory or worktree while the plugin is loaded at the project root.
+          const session = await ctx.session.get({ sessionID }).catch(() => undefined)
+          const directory = session?.location.directory ?? ctx.location.directory
+          const report = await proof({ directory })
           const paths = writeProof(report, report.repo.root)
           await ctx.session.prompt({
             ...prompt,

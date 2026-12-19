@@ -1,5 +1,5 @@
 import { relative } from "node:path"
-import { bunPath, run, toolBin } from "./runner"
+import { bunPath, run, toolBin, type RunResult } from "./runner"
 
 export type TearFailure = {
   message: string
@@ -87,6 +87,18 @@ export async function runTear(options: { directory: string; file: string; runs?:
   const target = relative(directory, file)
   const args = [toolBin("@anomaly/tear", "tear"), "test", target, "--json"]
   if (runs) args.push("--runs", String(runs))
-  const result = await run(bunPath(), args, { cwd: directory, timeoutMs: 300_000 })
+  let result: RunResult
+  try {
+    result = await run(bunPath(), args, { cwd: directory, timeoutMs: 300_000 })
+  } catch (error) {
+    return {
+      file: target,
+      status: "error",
+      tests: [],
+      failures: [],
+      ms: 0,
+      detail: `could not start tear: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
   return parseTearOutput(result, target, result.ms)
 }

@@ -24,7 +24,9 @@ export function bunPath(execPath = process.execPath, pathEnv = process.env.PATH 
       }
     }
   }
-  return execPath
+  throw new Error(
+    "Bun was not found on PATH. proofkit needs Bun 1.4.5 or newer to run tear and strobe; install it from https://bun.sh and make sure `bun` is on PATH.",
+  )
 }
 
 // Path for child processes: the directory of the real Bun executable goes first.
