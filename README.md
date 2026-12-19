@@ -149,7 +149,8 @@ token the login is read with `GET /user` and the match is exact. The Actions tok
 installation token cannot read their login; with those, any bot-written marker comment qualifies, newest
 first, and a comment GitHub refuses to let the token edit, or that has vanished, is skipped; the log then
 says that the match was by bot author. A `token` that differs from the run before therefore leaves the
-earlier comment alone and adds a new one.
+earlier comment alone and adds a new one. Comments that earlier runs already duplicated are left as they
+are: one is updated, none is deleted.
 
 The comment is made only when the proof step produced a verdict, and from the report with that verdict. Text
 from the repository stays where it is put: the card excerpt sits in a tilde fence one character longer than
@@ -160,8 +161,9 @@ error in the comment step is reported and skipped; it never fails the job.
 ## Release workflow
 
 Releases are tag-driven. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs on pushed `v*`
-tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1) and
-[`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2) were released this way:
+tags; [`v0.1.1`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1),
+[`v0.1.2`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.2) and
+[`v0.1.3`](https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.3) were released this way:
 
 1. `bun run release:check -- --tag "$GITHUB_REF_NAME"` verifies that `package.json` is semver and matches the
    latest released `CHANGELOG.md` heading, that the changelog section/link exists, that the package exports
@@ -292,14 +294,15 @@ credentials or model configured; the live-model rows below used the stored Z.AI 
 | the same eight times with one defence removed at a time (ownership filter, fence length, code spans, verdict gate, new-comment fallback, bot fallback, report check, excerpt limit) | each removal fails its scenario |
 | on a pull request: a decoy comment written by a user account and carrying the marker, next to the bot's own comment; then the Proof workflow rerun | `proof comment updated (<id>) (the token's login is not readable; matched by bot author)`: the bot's comment was updated, the decoy's body and time were untouched. The default Actions token is refused by `GET /user`, like any installation token |
 | the bot's comment removed, so that only the decoy carried the marker; rerun | `proof comment posted`: a new comment by `github-actions[bot]`, the decoy still untouched; the next rerun updated that new comment and added none |
-| `bun run release:check` | `Release preflight: ok`, package 0.1.3, tag not checked (the branch check) |
-| `bun run release:check -- --tag v0.1.3` | `Release preflight: ok`, tag v0.1.3 |
-| `bun run release:check -- --tag v0.1.2` | failed, exit 1: `tag v0.1.2 does not match package version 0.1.3` |
-| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.3` |
+| `bun run release:check` | `Release preflight: ok`, package 0.1.4, tag not checked (the branch check) |
+| `bun run release:check -- --tag v0.1.4` | `Release preflight: ok`, tag v0.1.4 |
+| `bun run release:check -- --tag v0.1.3` | failed, exit 1: `tag v0.1.3 does not match package version 0.1.4` |
+| `bun run release:check -- --tag v0.1.1` | failed, exit 1: `tag v0.1.1 does not match package version 0.1.4` |
+| `bun src/release-check.ts --tag v0.1.4 --notes` | the `[0.1.4]` section and nothing else: its four Fixed entries (the sticky comment's ownership, fence and table, and verdict-gate fixes, and the action script's `%25` annotation escaping), without link definitions or any `Unreleased` text |
 | `bun run release:check` under a simulated pull request (`GITHUB_REF_TYPE=branch`, `GITHUB_REF=refs/pull/14/merge`, `GITHUB_REF_NAME=14/merge`) and under a push to `main` | `Release preflight: ok`, tag not checked, both times. The preflight of v0.1.1 failed both: `tag "14/merge" is not v<semver>`, `tag "main" is not v<semver>` |
-| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.3`, `GITHUB_REF_NAME=v0.1.3`) | ok, tag v0.1.3; with `refs/tags/v0.1.2` instead it fails with the tag mismatch |
-| `GITHUB_REF_NAME=v0.1.3 bun run release:check`, nothing else set | ok, tag v0.1.3: a bare ref name still names a tag |
-| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.3] heading before tagging v0.1.3`; then ok, exit 0 |
+| same under a simulated tag push (`GITHUB_REF_TYPE=tag`, `GITHUB_REF=refs/tags/v0.1.4`, `GITHUB_REF_NAME=v0.1.4`) | ok, tag v0.1.4; with `refs/tags/v0.1.3` instead it fails with the tag mismatch |
+| `GITHUB_REF_NAME=v0.1.4 bun run release:check`, nothing else set | ok, tag v0.1.4: a bare ref name still names a tag |
+| on a copy of the checkout with `## Unreleased` put back: tag-push environment, then pull-request environment | failed, exit 1: `CHANGELOG.md still has an Unreleased section; move it into the [0.1.4] heading before tagging v0.1.4`; then ok, exit 0 |
 | `bun run auth-check` (no `PROOFKIT_IMPORT`) | 341 integrations, 0 credentials, 10 `opencode` free models |
 | `opencode auth export` (CLI 2.6.3 and 2.6.4) | exit 0; 2 entries: `opencode` (oauth) and `zai-coding-plan` (key); secrets not logged |
 | `bun run auth-check` with `PROOFKIT_IMPORT=opencode,zai-coding-plan` | 2 credentials imported (`opencode` oauth, `zai-coding-plan` key), 63 models including `zai-coding-plan` |
