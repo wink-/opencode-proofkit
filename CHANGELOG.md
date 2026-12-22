@@ -25,6 +25,11 @@ All notable changes to this project are documented here. The format follows
   first, and relied on GitHub refusing the write, which GitHub does not do for a token with write access. With a GitHub App installation token, which still
   cannot name itself, a comment qualifies only when the marker opens its body: one that merely quotes a
   proof comment does not. Found by review on #19.
+- When the proof ran but its files could not be written, `/proof` and `proofkit_proof` said that `PROOF.md`
+  and `proof.json` were not on disk. The card is written before the report, so a report that could not be
+  written left this run's card there, and files from an earlier run could be there as well. Both now say
+  what is on disk: this run's card without its report, files from an earlier run, or nothing. Found by
+  review on #29.
 
 ## [0.1.8] - 2026-12-19
 

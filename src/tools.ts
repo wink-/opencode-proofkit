@@ -55,12 +55,12 @@ export function makeTools(host: ToolHost, overrides: Partial<ToolDeps> = {}) {
         // message and nothing else, and no card claims a verdict.
         throw new ToolError({ message: noVerdict(error) })
       }
-      const card = written(() => deps.writeProof(report, report.repo.root))
-      // The proof ran and has its verdict; if only the card could not be written, the card text is still
-      // returned and the missing files are said.
+      const card = written(() => deps.writeProof(report, report.repo.root), report.repo.root, report)
+      // The proof ran and has its verdict; if the files could not be written whole, the card text is still
+      // returned, and what is on disk is said as it is: the card is written before the report.
       const first = card.ok
         ? `Proof card written to ${card.card} and ${card.json}.`
-        : `Proof card could not be written: ${card.reason}. The verdict below is the run's; PROOF.md and proof.json are not on disk.`
+        : `Proof card could not be written: ${card.reason}. The verdict below is the run's; ${card.onDisk}`
       return { content: `${first}\n\n${renderCard(report)}` }
     },
   }

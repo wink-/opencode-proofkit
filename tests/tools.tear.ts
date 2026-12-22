@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { join } from "node:path"
@@ -35,7 +35,8 @@ type Scenario = {
   // Faults the canned dependencies raise in place of a result.
   faults?: { proof?: Error; writeProof?: Error }
   // Run the real `proof` and `writeProof`, with nothing canned, in a temporary directory holding this `.proofkitignore`.
-  real?: { ignore: string }
+  // `blockReport` puts a directory where `proof.json` is written, so the card is written and the report is not.
+  real?: { ignore: string; blockReport?: boolean }
 }
 
 const scenarios: Record<string, Scenario> = {
@@ -98,6 +99,16 @@ const scenarios: Record<string, Scenario> = {
     hostDir: "/host",
     sessionDir: "real",
     real: { ignore: "# what to leave out\n../outside\n" },
+  },
+  // The card is written before the report. A report that cannot be written leaves this run's card on disk,
+  // and the tool says that, not that nothing is there.
+  "proof-real-report-not-written": {
+    name: "proof-real-report-not-written",
+    tool: "proof",
+    input: {},
+    hostDir: "/host",
+    sessionDir: "real",
+    real: { ignore: "# nothing to leave out\n", blockReport: true },
   },
   "tear-pass": {
     name: "tear-pass",
@@ -250,6 +261,7 @@ const toolsHost = host<App, Action, Reply, Snap>({
     // A real run proofs a temporary directory of its own; the canned ones name directories that need not exist.
     const directory = scenario.real ? mkdtempSync(join(tmpdir(), "proofkit-tools-real-")) : (scenario.sessionDir ?? scenario.hostDir)
     if (scenario.real) writeFileSync(join(directory, ".proofkitignore"), scenario.real.ignore)
+    if (scenario.real?.blockReport) mkdirSync(join(directory, "proof.json"))
     const sessionDirectories = {
       get: async () => (scenario.sessionDir === null ? null : { location: { directory } }),
     }
@@ -413,6 +425,18 @@ export default test<Action, { calls: number }, { tools: typeof toolsHost }>({
         ).toEqual(true)
         expect(reply.cardExists, `${name}: no PROOF.md`).toEqual(false)
         expect(reply.jsonExists, `${name}: no proof.json`).toEqual(false)
+      }
+      if (name === "proof-real-report-not-written") {
+        expect(reply.error, `${name}: the call does not fail`).toEqual(null)
+        expect(reply.content.startsWith("Proof card could not be written: "), `${name}: the failed write and its reason`).toEqual(true)
+        has(reply.content, "proof.json", `${name}: the reason names the report`)
+        has(
+          reply.content,
+          "The verdict below is the run's; PROOF.md is on disk with this run's card; proof.json could not be written.\n\n# Proof card\n\n**UNPROVEN.**",
+          `${name}: what is on disk is said as it is, then the verdict`,
+        )
+        lacks(reply.content, "are not on disk", `${name}: the card is not claimed absent`)
+        expect(reply.cardExists, `${name}: the card is on disk`).toEqual(true)
       }
       if (name === "proof-card-not-written") {
         expect(reply.error, `${name}: the call does not fail`).toEqual(null)

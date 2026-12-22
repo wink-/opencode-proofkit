@@ -294,8 +294,11 @@ or a directory that cannot be read. Nothing is checked and no card is written, s
   OpenCode gives the model the sentence, and the call counts as failed. It returns no card and no verdict.
 - The CLI prints the fault as its one `error:` line and exits 1.
 
-If the proof ran but `PROOF.md` could not be written (a read-only directory, say), the verdict stands: `/proof`
-reports it and says that no card is on disk, and `proofkit_proof` returns the card's text with the same notice.
+If the proof ran but its files could not be written (a read-only directory, say), the verdict stands: `/proof`
+reports it, and `proofkit_proof` returns the card's text. Both then say what is on disk, as it is: the card is
+written before the report, so a report that could not be written leaves this run's `PROOF.md` there without a
+`proof.json`, and anything else in their place is from an earlier run. Neither says a card is absent when one
+is there.
 
 ## What a repository needs
 

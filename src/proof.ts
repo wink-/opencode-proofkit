@@ -309,10 +309,17 @@ function describeTear(file: TearResult): string {
   return file.tests.map((test) => `${test.passed}/${test.runs} runs, ${test.steps} steps in all`).join(", ") || `no result (${file.ms} ms)`
 }
 
+/** Where a proof's two files go under `directory`: the card and the report. */
+export const proofPaths = (directory: string): { card: string; json: string } => ({
+  card: join(directory, "PROOF.md"),
+  json: join(directory, "proof.json"),
+})
+
 export function writeProof(report: ProofReport, directory: string): { card: string; json: string } {
-  const card = join(directory, "PROOF.md")
-  const json = join(directory, "proof.json")
-  writeFileSync(card, renderCard(report))
-  writeFileSync(json, JSON.stringify(report, null, 2) + "\n")
-  return { card, json }
+  const paths = proofPaths(directory)
+  // The card first, then the report: a failed second write leaves a card without its report, which the
+  // callers say (see `written` in fault.ts) instead of claiming that nothing is on disk.
+  writeFileSync(paths.card, renderCard(report))
+  writeFileSync(paths.json, JSON.stringify(report, null, 2) + "\n")
+  return paths
 }
