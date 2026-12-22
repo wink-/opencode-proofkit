@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- A `.proofkitignore` line that is a negation behind a leading `/` (`/!slow.tear.ts`) is refused, as
+  `!slow.tear.ts` is. It passed the check, became that negation, and Bun read it as "everything but this file":
+  a proof then left out every other file of its kind and said nothing. Found by review on #23.
+- A `[` or `{` inside a bracket expression (`tests/[{].tear.ts`, `tests/[[]*.tear.ts`) no longer makes a
+  `.proofkitignore` line "unclosed": inside `[…]` they are ordinary characters, as in shell globs and as Bun
+  reads them. A `[` or `{` that is really unclosed is still refused, now naming the one that is open. Found by
+  review on #21.
+
 ## [0.1.8] - 2026-12-19
 
 ### Added

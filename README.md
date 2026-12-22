@@ -110,10 +110,12 @@ vendor
 - A pattern matches a file, or a directory on the way to it, so a directory pattern leaves out everything
   under it: `vendor` and `vendor/` both leave out the `vendor` tree.
 - `*` stays within one name, `**` crosses directories (`**/*.system.ts` also matches one at the root), and
-  `?`, `[…]` and `{a,b}` work as in shell globs. A leading `/` is allowed and means nothing more.
+  `?`, `[…]` and `{a,b}` work as in shell globs: inside `[…]`, `[`, `{` and `}` are ordinary characters. A
+  leading `/` is allowed and means nothing more.
 - Not supported, and an error that stops the proof before anything runs, naming the file and the line:
-  `!` negation (list what to leave out, not what to keep), `..`, a second leading `/`, a backslash, and an
-  unclosed `[` or `{`. What each entry point then says is in [When the proof cannot run](#when-the-proof-cannot-run).
+  `!` negation (list what to leave out, not what to keep; with or without a leading `/`), `..`, a second
+  leading `/`, a backslash, and an unclosed `[` or `{`. What each entry point then says is in
+  [When the proof cannot run](#when-the-proof-cannot-run).
 
 Dot-directories and `node_modules` are never scanned, with or without the file. The file does not touch
 `strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file they are
