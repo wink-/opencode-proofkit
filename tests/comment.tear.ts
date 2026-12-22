@@ -12,9 +12,9 @@ process.once("exit", () => rmSync(root, { recursive: true, force: true }))
 const bin = join(root, "bin")
 mkdirSync(bin, { recursive: true })
 const fakeGh = join(bin, "gh")
-// A stand-in for the GitHub CLI: `gh api user` answers with FAKE_GH_LOGIN (or refuses), the comment
-// listing answers with FAKE_GH_COMMENTS (id, login, type per line), and every write is recorded in
-// FAKE_GH_CALLS as "<METHOD> <id or comments>". Writes can be refused (403) or made to vanish (404).
+// A stand-in for the GitHub CLI: `gh api user` is recorded in FAKE_GH_LOOKUPS and answers with FAKE_GH_LOGIN
+// (or refuses), the comment listing answers with FAKE_GH_COMMENTS (id, login, type per line), and every write is
+// recorded in FAKE_GH_CALLS as "<METHOD> <id or comments>". Writes can be refused (403) or made to vanish (404).
 writeFileSync(
   fakeGh,
   [
@@ -22,6 +22,7 @@ writeFileSync(
     "set -eu",
     'if [ "${FAKE_GH_DENY:-}" = 1 ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
     'if [ "$1" = api ] && [ "$2" = user ]; then',
+    '  printf \'user\\n\' >> "$FAKE_GH_LOOKUPS"',
     '  if [ -z "${FAKE_GH_LOGIN:-}" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi',
     '  printf \'%s\\n\' "$FAKE_GH_LOGIN"',
     "  exit 0",
@@ -44,6 +45,39 @@ writeFileSync(
 )
 chmodSync(fakeGh, 0o755)
 const script = fileURLToPath(new URL("../src/action-comment.ts", import.meta.url))
+
+// The environment action.yml gives its comment step, as the runner supplies it: the runner's defaults, then the
+// step's `env` with each `${{ … }}` evaluated for a pull request. `inputs.token` is left empty, or set to another
+// token. An expression not modelled here is reported, so one added to the manifest cannot pass unexamined.
+const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML
+const manifest = yaml.parse(readFileSync(fileURLToPath(new URL("../action.yml", import.meta.url)), "utf8")) as {
+  runs: { steps: Array<Record<string, unknown>> }
+}
+const commentStep = manifest.runs.steps.find((step) => step.id === "comment")
+function actionEnv(variant: "default" | "custom", proofDirectory: string): { env: Record<string, string>; unevaluated: string[] } {
+  const values: Record<string, string> = {
+    "inputs.comment": "true",
+    "inputs.directory": proofDirectory,
+    "steps.proof.outputs.verdict": "partial",
+    "inputs.token || github.token": variant === "custom" ? "an-installation-token" : "the-run-token",
+    "github.token": "the-run-token",
+    "github.event_name": "pull_request",
+    "github.event.pull_request.number": "1",
+    "github.repository": "owner/repo",
+    "github.server_url": "https://github.com",
+    "github.run_id": "1",
+  }
+  const unevaluated: string[] = []
+  const env: Record<string, string> = { GITHUB_ACTIONS: "true" }
+  for (const [key, template] of Object.entries((commentStep?.env ?? {}) as Record<string, string>)) {
+    env[key] = template.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression: string) => {
+      if (expression in values) return values[expression]
+      unevaluated.push(expression)
+      return ""
+    })
+  }
+  return { env, unevaluated }
+}
 
 const report: ProofReport = {
   schema: 1,
@@ -117,6 +151,9 @@ type Scenario = {
   actionsToken?: boolean
   // The run is in Actions, but the `token` input carries another token: `GH_TOKEN` differs from `GITHUB_TOKEN`.
   customInActions?: boolean
+  // The environment is the one action.yml gives the comment step (see `actionEnv`), not one written here:
+  // `default` leaves the `token` input empty, `custom` sets it to another token.
+  action?: "default" | "custom"
   // What `gh api user` answers; empty when the token cannot read its own login (a GitHub App installation token).
   login?: string
   // Comment ids GitHub refuses to let this identity edit, and ids that no longer exist.
@@ -216,6 +253,35 @@ const scenarios: Scenario[] = [
     calls: ["PATCH 222"],
     result: "updated",
   },
+  // With the environment action.yml gives the comment step, the `token` input left empty: the step is passed the
+  // run's own token beside the one in use, the helper knows who it is without asking, and its comment is matched
+  // by name. A step is not given `GITHUB_TOKEN` by default: take that line from the manifest and these fall back
+  // to matching by bot author.
+  {
+    name: "action-default-token-foreign-bot-only",
+    action: "default",
+    login: "",
+    comments: "111\tother-app[bot]\tBot",
+    calls: ["POST comments"],
+    result: "posted",
+  },
+  {
+    name: "action-default-token-own-behind-foreign",
+    action: "default",
+    login: "",
+    comments: `111\tother-app[bot]\tBot\n222\t${BOT}\tBot`,
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
+  // With the `token` input set to a token that cannot name itself, the two differ and the bot fallback applies.
+  {
+    name: "action-custom-token",
+    action: "custom",
+    login: "",
+    comments: "111\tother-app[bot]\tBot\n222\tmy-app[bot]\tBot",
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
   // A comment that was ours and is gone must not keep a new one from being posted.
   { name: "own-comment-gone", comments: `123\t${BOT}\tBot`, gone: "123", calls: ["PATCH 123", "POST comments"], result: "posted" },
   // What a failed call printed stays out of the published comment, though the card on disk holds all of it.
@@ -289,7 +355,7 @@ const bodyScenarios: { name: string; report?: ProofReport; card?: string; url?: 
 
 type Action = { Run: { name: string } } | { Body: { name: string } }
 type Reply =
-  | { kind: "run"; name: string; code: number | null; stdout: string; stderr: string; calls: string[]; body: string }
+  | { kind: "run"; name: string; code: number | null; stdout: string; stderr: string; calls: string[]; body: string; lookups: string[]; unevaluated: string[] }
   | { kind: "body"; name: string; body: string; excerpt: Excerpt }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -313,7 +379,11 @@ const commentHost = host<App, Action, Reply, Snap>({
       writeFileSync(join(proofDir, "PROOF.md"), scenario.cardFile ?? "CARD-FILE-TEXT-SECRET\n")
       writeFileSync(join(proofDir, "run.log"), "RAW-LOG-SECRET\n")
       const calls = join(caseRoot, "calls.txt")
+      const lookups = join(caseRoot, "lookups.txt")
       const body = join(caseRoot, "body.md")
+      // For an `action` scenario the helper's inputs are the ones its step is given by action.yml; otherwise
+      // they are written here.
+      const fromAction = scenario.action ? actionEnv(scenario.action, proofDir) : undefined
       // Same hygiene as tests/action.tear.ts: the self-proof runs with the action's variables in the
       // environment, so the helper only sees this scenario's inputs.
       const cleanEnv = (): NodeJS.ProcessEnv =>
@@ -325,21 +395,24 @@ const commentHost = host<App, Action, Reply, Snap>({
         env: {
           ...cleanEnv(),
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-          PROOF_COMMENT: "true",
-          PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,
-          PROOF_VERDICT: "partial",
-          GH_TOKEN: scenario.actionsToken ? "the-run-token" : "test-token",
-          ...(scenario.actionsToken || scenario.customInActions ? { GITHUB_TOKEN: "the-run-token", GITHUB_ACTIONS: "true" } : {}),
-          GITHUB_EVENT_NAME: "pull_request",
-          PR_NUMBER: "1",
-          GITHUB_REPOSITORY: "owner/repo",
-          RUN_URL: "https://github.com/owner/repo/actions/runs/1",
+          ...(fromAction?.env ?? {
+            PROOF_COMMENT: "true",
+            PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,
+            PROOF_VERDICT: "partial",
+            GH_TOKEN: scenario.actionsToken ? "the-run-token" : "test-token",
+            ...(scenario.actionsToken || scenario.customInActions ? { GITHUB_TOKEN: "the-run-token", GITHUB_ACTIONS: "true" } : {}),
+            GITHUB_EVENT_NAME: "pull_request",
+            PR_NUMBER: "1",
+            GITHUB_REPOSITORY: "owner/repo",
+            RUN_URL: "https://github.com/owner/repo/actions/runs/1",
+          }),
           FAKE_GH_LOGIN: scenario.login === undefined ? BOT : scenario.login,
           FAKE_GH_COMMENTS: scenario.comments ?? "",
           FAKE_GH_FORBIDDEN: scenario.forbidden ?? "",
           FAKE_GH_GONE: scenario.gone ?? "",
           FAKE_GH_DENY: scenario.deny ? "1" : "",
           FAKE_GH_CALLS: calls,
+          FAKE_GH_LOOKUPS: lookups,
           FAKE_GH_BODY: body,
           ...(scenario.env ?? {}),
         },
@@ -352,6 +425,8 @@ const commentHost = host<App, Action, Reply, Snap>({
         stderr: result.stderr,
         calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
         body: existsSync(body) ? readFileSync(body, "utf8") : "",
+        lookups: existsSync(lookups) ? readFileSync(lookups, "utf8").split("\n").filter(Boolean) : [],
+        unevaluated: fromAction?.unevaluated ?? [],
       }
     }
     app.replies.push(reply)
@@ -408,9 +483,15 @@ export default test<Action, { calls: number }, { comment: typeof commentHost }>(
       }
       expect(reply.calls, `${reply.name}: writes in order`).toEqual(scenario.calls ?? [])
       expect(reply.stdout.includes(`proof comment ${scenario.result}`), `${reply.name}: result`).toEqual(true)
+      // Whether the helper knew its identity without asking GitHub: it holds the run's own token, by name.
+      const exact = scenario.actionsToken || scenario.action === "default"
       expect(reply.stdout.includes("matched by bot author"), `${reply.name}: says when the match was not exact`).toEqual(
-        scenario.result === "updated" && scenario.login === "" && !scenario.actionsToken,
+        scenario.result === "updated" && scenario.login === "" && !exact,
       )
+      expect(reply.unevaluated, `${reply.name}: every expression of the comment step's environment is modelled`).toEqual([])
+      if (scenario.action || scenario.actionsToken) {
+        expect(reply.lookups, `${reply.name}: login lookups, none when the identity is known`).toEqual(exact ? [] : ["user"])
+      }
       for (const [label, needle] of CARD_CHECKS) expect(reply.body.includes(needle), `${reply.name}: ${label}`).toEqual(true)
       expect(reply.body.includes(`| Model tests | ${scenario.tearStats ?? "1 file, 48/50 runs passed, 2 failed"} |`), `${reply.name}: tear stats`).toEqual(true)
       expect(reply.body.includes("RAW-LOG-SECRET"), `${reply.name}: raw logs excluded`).toEqual(false)
