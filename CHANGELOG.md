@@ -33,6 +33,10 @@ All notable changes to this project are documented here. The format follows
 - The release preflight's version check accepts only whole SemVer 2.0.0. `0.1.1-01`, `0.1.1-alpha..1` and
   `0.1.1+.` passed it before, in `package.json` and in a tag; a prerelease with numbered identifiers and a
   build are still accepted. Found by review on #11.
+- Two tests no longer assume a POSIX host, one step towards a suite that runs on Windows as well (not run
+  there for this change). The discovery test compared paths in the platform's own separator with
+  `/`-separated expectations, and the Bun lookup test relied on a permission bit that Windows does not have;
+  that case now runs only where it can mean something. Found by review on #2 and #3.
 
 ## [0.1.8] - 2026-12-19
 
