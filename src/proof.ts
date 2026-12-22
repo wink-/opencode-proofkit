@@ -206,7 +206,13 @@ function leftOut(kind: string, files: string[], every: boolean): string | null {
     : `${count(files.length)} (${kind}) left out by \`.proofkitignore\`, not run: ${listed}${more}.`
 }
 
-export function renderCard(report: ProofReport): string {
+// `diagnostics: false` leaves out what a failed `tear` or `strobe` call printed: process output can hold anything
+// a test printed, so the card published in a pull request comment is rendered without it. For strobe that is the
+// `detail` and the `report` both: when no metrics were read, the report is the call's stdout as the detail is its
+// stderr. A verdict's or a refusal's report is strobe's own and stays. The card on disk and `proof.json` keep
+// everything, and the line left in its place says where it is.
+export function renderCard(report: ProofReport, options: { diagnostics?: boolean } = {}): string {
+  const showDiagnostics = options.diagnostics !== false
   const { repo, tear, strobe } = report
   const out: string[] = []
   out.push("# Proof card", "")
@@ -246,7 +252,10 @@ export function renderCard(report: ProofReport): string {
       out.push(`  - ${failure.message}${shrunk}`, "", "  ```", ...failure.steps.map((step) => `  ${step}`), "  ```", "")
       out.push(`  Replay: \`${failure.replay}\``)
     }
-    if (file.detail) out.push("  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+    if (file.detail) {
+      if (showDiagnostics) out.push("  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+      else out.push("  - What the failed call printed is not in this comment; it is in the `proof-card` artifact.")
+    }
   }
 
   out.push("", "## Performance", "")
@@ -267,8 +276,12 @@ export function renderCard(report: ProofReport): string {
       ? `; experiment \`${file.experiment}\` (open with \`strobe report experiment ${file.experiment} --open\`)`
       : ""
     out.push(`- \`${file.file}\`: **${file.status}**${file.warned ? " (warned)" : ""}, ${label}, ${(file.ms / 1000).toFixed(1)} s${open}`)
-    if (file.report) out.push("", ...file.report.split("\n"))
-    if (file.detail) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+    // A call that failed left a `detail`; its report is then what it printed, not a report.
+    if (file.report && (showDiagnostics || !file.detail)) out.push("", ...file.report.split("\n"))
+    if (file.detail) {
+      if (showDiagnostics) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+      else out.push("", "  What the failed call printed is not in this comment; it is in the `proof-card` artifact.")
+    }
   }
   if (strobe.files.some((file) => file.status === "unclear")) {
     out.push(
@@ -299,10 +312,17 @@ function describeTear(file: TearResult): string {
   return file.tests.map((test) => `${test.passed}/${test.runs} runs, ${test.steps} steps in all`).join(", ") || `no result (${file.ms} ms)`
 }
 
+/** Where a proof's two files go under `directory`: the card and the report. */
+export const proofPaths = (directory: string): { card: string; json: string } => ({
+  card: join(directory, "PROOF.md"),
+  json: join(directory, "proof.json"),
+})
+
 export function writeProof(report: ProofReport, directory: string): { card: string; json: string } {
-  const card = join(directory, "PROOF.md")
-  const json = join(directory, "proof.json")
-  writeFileSync(card, renderCard(report))
-  writeFileSync(json, JSON.stringify(report, null, 2) + "\n")
-  return { card, json }
+  const paths = proofPaths(directory)
+  // The card first, then the report: a failed second write leaves a card without its report, which the
+  // callers say (see `written` in fault.ts) instead of claiming that nothing is on disk.
+  writeFileSync(paths.card, renderCard(report))
+  writeFileSync(paths.json, JSON.stringify(report, null, 2) + "\n")
+  return paths
 }

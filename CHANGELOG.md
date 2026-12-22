@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- A `.proofkitignore` line that is a negation behind a leading `/` (`/!slow.tear.ts`) is refused, as
+  `!slow.tear.ts` is. It passed the check, became that negation, and Bun read it as "everything but this file":
+  a proof then left out every other file of its kind and said nothing. Found by review on #23.
+- A `[` or `{` inside a bracket expression (`tests/[{].tear.ts`, `tests/[[]*.tear.ts`) no longer makes a
+  `.proofkitignore` line "unclosed": inside `[…]` they are ordinary characters, as in shell globs and as Bun
+  reads them. A `[` or `{` that is really unclosed is still refused, now naming the one that is open. Found by
+  review on #21.
+- The sticky PR comment no longer publishes what a failed `tear` or `strobe` call printed. Its card excerpt
+  was the first 60 lines of `PROOF.md`, which keeps that output; it is now rendered from the report without
+  it, names each file that failed all the same, and says where the output is (the `proof-card` artifact).
+  Process output can hold anything a test printed. What a failed bench call wrote to stdout, kept as its
+  report, is left out as well; a verdict's report stays. Found by review on #10 and #37.
+- The sticky PR comment is never written to another bot's comment. With the token the run was given (the
+  default of the `token` input) the helper's own identity is known without a lookup (`github-actions[bot]`,
+  always), so the match is exact; before, it tried any bot-written comment carrying the marker, newest
+  first, and relied on GitHub refusing the write, which GitHub does not do for a token with write access. The
+  action passes the run's own token to the comment step beside the one in use (a step is not given it by
+  default), which is what lets the helper tell. With a GitHub App installation token, which still
+  cannot name itself, a comment qualifies only when the marker opens its body: one that merely quotes a
+  proof comment does not. Found by review on #19.
+- When the proof ran but its files could not be written, `/proof` and `proofkit_proof` said that `PROOF.md`
+  and `proof.json` were not on disk. The card is written before the report, so a report that could not be
+  written left this run's card there, and files from an earlier run could be there as well. Both now say
+  what is on disk: this run's card without its report, files from an earlier run, or nothing. Found by
+  review on #29.
+- The release preflight's version check accepts only whole SemVer 2.0.0. `0.1.1-01`, `0.1.1-alpha..1` and
+  `0.1.1+.` passed it before, in `package.json` and in a tag; a prerelease with numbered identifiers and a
+  build are still accepted. Found by review on #11.
+- Two tests no longer assume a POSIX host, one step towards a suite that runs on Windows as well (not run
+  there for this change). The discovery test compared paths in the platform's own separator with
+  `/`-separated expectations, and the Bun lookup test relied on a permission bit that Windows does not have;
+  that case now runs only where it can mean something. Found by review on #2 and #3.
+
 ## [0.1.8] - 2026-12-19
 
 ### Added

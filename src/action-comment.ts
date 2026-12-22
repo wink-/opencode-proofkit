@@ -4,13 +4,16 @@
 // Nothing here fails the job: the comment is a courtesy.
 //
 // Only a comment the token's own identity wrote is updated. The hidden marker alone does not identify it,
-// since anyone can put one in a comment; the author is what cannot be forged. And text that comes from the
+// since anyone can put one in a comment; the author is what cannot be forged. The Actions token's identity is
+// known without a lookup; with an installation token, which cannot name itself, a comment qualifies only when
+// the marker opens its body, as one of ours does and a quotation of one does not. And text that comes from the
 // repository (file names, failure messages, tool output) stays inside a code span or a fence it cannot close.
+// What a failed call printed is not published at all: the card excerpt is rendered from the report without it.
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import type { ProofReport } from "./proof"
+import { renderCard, type ProofReport } from "./proof"
 
 const MARKER = "<!-- proofkit:proof-card -->"
 const VERDICTS = new Set(["passed", "failed", "partial", "inconclusive", "unproven"])
@@ -22,7 +25,7 @@ const EXCERPT_CHARS = 10_000
 const trueValue = (value: string | undefined) => /^(1|true|yes|on)$/i.test((value ?? "").trim())
 
 type ProofFiles = { json: string; card?: string }
-type MarkerComment = { id: string; login: string; type: string }
+type MarkerComment = { id: string; login: string; type: string; opens: boolean }
 
 // Runs `gh` with the environment (the token included) and without a shell: arguments are passed as they
 // are, so nothing that comes from the repository is ever interpreted.
@@ -163,20 +166,30 @@ export function commentBody(report: ProofReport, card: string | undefined, runUr
   return `${lines.join("\n")}\n`
 }
 
-// Every comment on the pull request that carries the marker, oldest first, with who wrote it.
+// Every comment on the pull request that carries the marker, oldest first, with who wrote it and whether the
+// marker opens its body, as one of ours does. A comment that merely quotes ours has other text first.
 function markerComments(repo: string, pr: string, env: NodeJS.ProcessEnv): MarkerComment[] | null {
-  const jq = `.[] | select(.body | contains("${MARKER}")) | [(.id | tostring), (.user.login // ""), (.user.type // "")] | @tsv`
+  const jq = `.[] | select(.body | contains("${MARKER}")) | [(.id | tostring), (.user.login // ""), (.user.type // ""), (.body | startswith("${MARKER}"))] | @tsv`
   const list = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments`, "--jq", jq], env)
   if (list.status !== 0) return null
   return list.stdout.split("\n").flatMap((line) => {
-    const [id, login, type] = line.split("\t")
-    return id && /^\d+$/.test(id) ? [{ id, login: login ?? "", type: type ?? "" }] : []
+    const [id, login, type, opens] = line.split("\t")
+    return id && /^\d+$/.test(id) ? [{ id, login: login ?? "", type: type ?? "", opens: opens !== "false" }] : []
   })
 }
 
-// The login the token acts as, or null when the token cannot read it. The Actions token and GitHub App
-// installation tokens cannot call GET /user; a personal access token or a user-to-server token can.
+// The login the token acts as, or null when the token cannot read it. A personal access token or a
+// user-to-server token can; the Actions token and GitHub App installation tokens cannot. The Actions token is
+// known without a lookup, though: it always acts as `github-actions[bot]`. The helper sees it when the token in
+// use is the run's own `GITHUB_TOKEN`, as it is by default: the action passes that token beside `GH_TOKEN`, set
+// to the `token` input or to that same token, and only the second leaves the two equal. A step is not given
+// `GITHUB_TOKEN` by default, so the action has to pass it; without that line the helper can never tell, and
+// matches by bot author. Only an installation token is left without a name of its own.
+const ACTIONS_BOT = "github-actions[bot]"
+const isActionsToken = (env: NodeJS.ProcessEnv): boolean =>
+  env.GITHUB_ACTIONS === "true" && !!env.GITHUB_TOKEN && env.GH_TOKEN === env.GITHUB_TOKEN
 function ownLogin(env: NodeJS.ProcessEnv): string | null {
+  if (isActionsToken(env)) return ACTIONS_BOT
   const result = gh(["api", "user", "--jq", ".login"], env)
   const login = result.status === 0 ? result.stdout.trim() : ""
   return login || null
@@ -214,16 +227,20 @@ export function main(env: NodeJS.ProcessEnv = process.env): number {
   }
   if (!isReport(parsed)) return skip("proof.json is not a proof report")
   if (parsed.verdict !== stepVerdict) return skip("proof.json is not this run's report")
-  const card = files.card && existsSync(files.card) ? readFileSync(files.card, "utf8") : undefined
+  // The excerpt is rendered from this run's report, without what a failed call printed (process output can
+  // hold anything a test printed), and not read from PROOF.md: the card on disk keeps that output, and it
+  // is in the `proof-card` artifact for whoever can read the run.
+  const card = files.card && existsSync(files.card) ? renderCard(parsed, { diagnostics: false }) : undefined
   const body = commentBody(parsed, card, env.RUN_URL ?? "")
 
   const comments = markerComments(repo, pr, env)
   if (!comments) return skip("GitHub API unavailable or comment permission denied")
-  // The comments this identity wrote. With the login known the match is exact and the oldest is kept.
-  // Without it, any bot's marker comment qualifies, newest first: GitHub refuses a write to someone
-  // else's, and the next one is tried.
+  // The comments this identity wrote, and only those are updated: with write access GitHub lets a token edit
+  // another author's comment, so a refusal is not what keeps a foreign comment intact. With the login known the
+  // match is exact and the oldest is kept. Without it (an installation token), a bot-written comment whose
+  // body opens with the marker qualifies, newest first: one that merely quotes ours does not.
   const login = ownLogin(env)
-  const ours = comments.filter((comment) => (login ? comment.login === login : comment.type === "Bot"))
+  const ours = comments.filter((comment) => (login ? comment.login === login : comment.type === "Bot" && comment.opens))
   const candidates = login ? ours : ours.reverse()
 
   const endpoint = `repos/${repo}/issues/${pr}/comments`

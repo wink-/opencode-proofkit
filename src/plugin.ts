@@ -37,7 +37,7 @@ export default Plugin.define({
             })
             return
           }
-          const card = written(() => writeProof(report, report.repo.root))
+          const card = written(() => writeProof(report, report.repo.root), report.repo.root, report)
           await ctx.session.prompt({
             ...prompt,
             sessionID,
@@ -46,11 +46,11 @@ export default Plugin.define({
               prompt.text,
               "",
               `${report.verdict.toUpperCase()}: ${report.summary}`,
-              // The proof ran and has its verdict; if only the card could not be written, the verdict is still
-              // reported and the missing card is said.
+              // The proof ran and has its verdict; if the files could not be written whole, the verdict is still
+              // reported and what is on disk is said as it is.
               card.ok
                 ? `The proof card is at ${card.card}.`
-                : `The proof ran, but its card could not be written: ${card.reason}. The verdict above is the run's; no card is on disk.`,
+                : `The proof ran, but its files could not be written: ${card.reason}. The verdict above is the run's; ${card.onDisk}`,
               "What to do next depends on the verdict:",
               "- FAILED: fix the failing check, or hand the fix to an agent that can edit files, then run /proof again.",
               "- INCONCLUSIVE: do not change code to make a check decide. Report the card as it is.",

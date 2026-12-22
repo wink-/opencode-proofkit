@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
-import { discoverChecks, isBench, isTearTarget } from "../src/proof"
+import { discoverChecks, isBench, isTearTarget, posixPath } from "../src/proof"
 
 const root = mkdtempSync(join(tmpdir(), "proofkit-discovery-"))
 process.once("exit", () => rmSync(root, { recursive: true, force: true }))
@@ -45,6 +45,10 @@ const matchPaths = [
   "x.tear.ts.map",
 ]
 
+// The path from the root in the form the expectations below are written in, `/` as the separator, whatever
+// the platform's own separator is: `relative` alone gives `dir\c.system.tsx` on Windows.
+const fromRoot = (file: string) => posixPath(relative(root, file))
+
 const discoveryHost = host<App, Action, Reply, Snap>({
   open: () => ({ replies: [] }),
   act(app, action) {
@@ -53,11 +57,11 @@ const discoveryHost = host<App, Action, Reply, Snap>({
       const found = discoverChecks(root)
       reply = {
         kind: "scan",
-        tear: found.tear.map((file) => relative(root, file)),
-        benches: found.benches.map((file) => relative(root, file)),
+        tear: found.tear.map(fromRoot),
+        benches: found.benches.map(fromRoot),
         ignored: {
-          tear: found.ignored.tear.map((file) => relative(root, file)),
-          benches: found.ignored.benches.map((file) => relative(root, file)),
+          tear: found.ignored.tear.map(fromRoot),
+          benches: found.ignored.benches.map(fromRoot),
         },
       }
     } else {

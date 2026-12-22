@@ -83,6 +83,31 @@ const ruleCases: { name: string; text: string; paths: [path: string, ignored: bo
     text: "tests/[ab]*.tear.ts",
     paths: [["tests/a1.tear.ts", true], ["tests/bench.tear.ts", true], ["tests/c.tear.ts", false]],
   },
+  // Inside a bracket expression `[`, `{` and `}` are ordinary characters, and a `]` that comes first does not
+  // close it: these were refused as unclosed, although Bun reads each as written.
+  { name: "brace-inside-a-class", text: "tests/[{].tear.ts", paths: [["tests/{.tear.ts", true], ["tests/a.tear.ts", false]] },
+  { name: "bracket-inside-a-class", text: "tests/[[]*.tear.ts", paths: [["tests/[x.tear.ts", true], ["tests/ax.tear.ts", false]] },
+  {
+    name: "closing-bracket-first-in-a-class",
+    text: "tests/[]].tear.ts",
+    paths: [["tests/].tear.ts", true], ["tests/a.tear.ts", false]],
+  },
+  { name: "negated-class", text: "tests/[!x].tear.ts", paths: [["tests/y.tear.ts", true], ["tests/x.tear.ts", false]] },
+  {
+    name: "both-braces-inside-a-class",
+    text: "tests/[{}].tear.ts",
+    paths: [["tests/{.tear.ts", true], ["tests/}.tear.ts", true], ["tests/a.tear.ts", false]],
+  },
+  {
+    name: "class-inside-braces",
+    text: "x/{a[bc],d}.tear.ts",
+    paths: [["x/ab.tear.ts", true], ["x/ac.tear.ts", true], ["x/d.tear.ts", true], ["x/ad.tear.ts", false]],
+  },
+  {
+    name: "negated-class-after-a-leading-slash",
+    text: "/[!x].tear.ts",
+    paths: [["y.tear.ts", true], ["x.tear.ts", false]],
+  },
   { name: "braces", text: "x/{a,b}.tear.ts", paths: [["x/a.tear.ts", true], ["x/b.tear.ts", true], ["x/c.tear.ts", false]] },
   { name: "glob-matching-a-directory", text: "spikes/repo*", paths: [["spikes/repos/deep/a.tear.ts", true], ["spikes/other/a.tear.ts", false]] },
   { name: "leading-slash", text: "/vendor/", paths: [["vendor/a.tear.ts", true], ["src/a.tear.ts", false]] },
@@ -96,12 +121,25 @@ const ruleCases: { name: string; text: string; paths: [path: string, ignored: bo
   },
   // Refused, with the line number: none of these would do what it looks like it does.
   { name: "negation", text: "vendor/\n!keep.tear.ts", error: "line 2: `!` negation is not supported", paths: [] },
+  // `/!keep.tear.ts` passed that check, became the negation `!keep.tear.ts`, and Bun read it as "everything
+  // but": a proof would have left out every other file and said nothing.
+  { name: "negation-after-a-leading-slash", text: "/!keep.tear.ts", error: "line 1: `!` negation is not supported", paths: [] },
+  {
+    name: "negation-after-a-leading-slash-deep-in-the-file",
+    text: "# generated clones\nspikes/repos/**\n/vendor/\n/!keep.tear.ts",
+    error: "line 4: `!` negation is not supported",
+    paths: [],
+  },
   { name: "parent-directory", text: "../x.tear.ts", error: "line 1: a pattern cannot contain `..`", paths: [] },
   { name: "parent-in-the-middle", text: "a/../b.tear.ts", error: "a pattern cannot contain `..`", paths: [] },
   { name: "second-leading-slash", text: "//x", error: "an absolute path is not supported", paths: [] },
   { name: "root-only", text: "/", error: "the pattern is empty", paths: [] },
   { name: "unclosed-class", text: "vendor/\nab[", error: "line 2: unclosed `[`: it would match nothing", paths: [] },
   { name: "unclosed-brace", text: "x/{a", error: "unclosed `{`", paths: [] },
+  // A bracket expression does not stand in for a closing brace, nor a brace for its own.
+  { name: "unclosed-class-holding-a-brace", text: "tests/[{.tear.ts", error: "unclosed `[`", paths: [] },
+  { name: "closed-class-then-unclosed-brace", text: "tests/[{]/{a", error: "unclosed `{`", paths: [] },
+  { name: "open-brace-then-unclosed-class", text: "x{a/[", error: "unclosed `[`", paths: [] },
   { name: "backslash", text: "vendor\\", error: "a backslash is not supported", paths: [] },
 ]
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -14,7 +14,7 @@ type CommandDef = {
 }
 type PromptInput = { sessionID?: string; delivery?: string; text?: string; [key: string]: unknown }
 
-type Action = { Setup: {} } | { Command: {} } | { Fault: {} } | { Manifest: {} }
+type Action = { Setup: {} } | { Command: {} } | { Fault: {} } | { ReportNotWritten: {} } | { Manifest: {} }
 type Reply =
   | {
       kind: "setup"
@@ -41,6 +41,13 @@ type Reply =
       threw: string | null
       cardExists: boolean
       jsonExists: boolean
+    }
+  | {
+      kind: "report-not-written"
+      prompt: PromptInput
+      promptCount: number
+      threw: string | null
+      cardExists: boolean
     }
   | {
       kind: "manifest"
@@ -150,6 +157,32 @@ const pluginHost = host<App, Action, Reply, Snap>({
         cardExists: existsSync(join(app.sessionRoot, "PROOF.md")),
         jsonExists: existsSync(join(app.sessionRoot, "proof.json")),
       }
+    } else if ("ReportNotWritten" in action) {
+      const command = app.commands[0]
+      if (!command) throw new Error("proof command was not registered")
+      // The card is written before the report. A directory where the report goes leaves the card on disk and
+      // no report, and the session is told that, as it is. Whatever an earlier action wrote is cleared first.
+      const card = join(app.sessionRoot, "PROOF.md")
+      const json = join(app.sessionRoot, "proof.json")
+      rmSync(card, { force: true })
+      rmSync(json, { recursive: true, force: true })
+      mkdirSync(json)
+      const before = app.prompts.length
+      let threw: string | null = null
+      try {
+        await command.execute({ sessionID: "s1", prompt: { text: "/proof" }, delivery: "steer" })
+      } catch (error) {
+        threw = error instanceof Error ? error.message : String(error)
+      } finally {
+        rmSync(json, { recursive: true, force: true })
+      }
+      reply = {
+        kind: "report-not-written",
+        prompt: app.prompts.at(-1) ?? {},
+        promptCount: app.prompts.length - before,
+        threw,
+        cardExists: existsSync(card),
+      }
     } else {
       const command = app.commands[0]
       if (!command) throw new Error("proof command was not registered")
@@ -180,14 +213,15 @@ const pluginHost = host<App, Action, Reply, Snap>({
 export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
   id: "proofkit-plugin-entry",
   description:
-    "The canonical plugin entry and local wrapper register the proof command and three tools and write the card; a refused .proofkitignore line is told to the session once, with no card and no verdict",
-  maxSteps: 8,
+    "The canonical plugin entry and local wrapper register the proof command and three tools and write the card; a refused .proofkitignore line is told to the session once, with no card and no verdict; a report that could not be written is told as it is, with the card it left",
+  maxSteps: 9,
   hosts: { plugin: pluginHost },
   state: () => ({ calls: 0 }),
   choices: () => [
     choice<Action>({ Setup: {} }),
     choice<Action>({ Command: {} }),
     choice<Action>({ Fault: {} }),
+    choice<Action>({ ReportNotWritten: {} }),
     choice<Action>({ Manifest: {} }),
   ],
   act(w, action) {
@@ -225,6 +259,18 @@ export default test<Action, { calls: number }, { plugin: typeof pluginHost }>({
         expect(text.includes("The proof card is at"), "prompt does not point at a card").toEqual(false)
         expect(reply.cardExists, "no PROOF.md").toEqual(false)
         expect(reply.jsonExists, "no proof.json").toEqual(false)
+      } else if (reply.kind === "report-not-written") {
+        expect(reply.threw, "a write that failed does not fail the command").toEqual(null)
+        expect(reply.promptCount, "the session is told once").toEqual(1)
+        const text = String(reply.prompt.text ?? "")
+        expect(text.startsWith("/proof\n\nUNPROVEN: Nothing was checked:"), "prompt starts with the verdict").toEqual(true)
+        expect(text.includes("The proof ran, but its files could not be written: "), "prompt says the files could not be written").toEqual(true)
+        expect(
+          text.includes("The verdict above is the run's; PROOF.md is on disk with this run's card; proof.json could not be written."),
+          "prompt says what is on disk, as it is",
+        ).toEqual(true)
+        expect(text.includes("are not on disk") || text.includes("no card is on disk"), "prompt does not claim the card is absent").toEqual(false)
+        expect(reply.cardExists, "the card is on disk").toEqual(true)
       } else if (reply.kind === "manifest") {
         expect(reply.name, "package name").toEqual("proofkit")
         expect(reply.version, "package version").toEqual("0.1.8")

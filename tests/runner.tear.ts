@@ -29,6 +29,13 @@ const nonExec = makeDir("non-exec")
 makeBun(nonExec, "bun", false)
 const winBunExe = makeBun(winBin, "bun.exe")
 
+// Whether a file is executable is a POSIX permission bit. On Windows a file chmod'ed to 0o644 still passes the
+// executable check, so `bun` would be found in `nonExec` first: the case runs only where it can mean something.
+const skipsNonExecutable: { name: string; args: Parameters<typeof bunPath>; expected?: string; errorIncludes?: string }[] =
+  process.platform === "win32"
+    ? []
+    : [{ name: "skips-non-executable", args: ["/home/ubuntu/.opencode/bin/opencode", `${nonExec}${delimiter}${binA}`, "linux"], expected: bunA }]
+
 const cases: { name: string; args: Parameters<typeof bunPath>; expected?: string; errorIncludes?: string }[] = [
   { name: "current-bun", args: ["/usr/local/bin/bun", empty, "linux"], expected: "/usr/local/bin/bun" },
   { name: "current-bun-exe", args: ["/tools/bun.exe", empty, "win32"], expected: "/tools/bun.exe" },
@@ -42,11 +49,7 @@ const cases: { name: string; args: Parameters<typeof bunPath>; expected?: string
     args: ["/home/ubuntu/.opencode/bin/opencode", `${binA}${delimiter}${binB}`, "linux"],
     expected: bunA,
   },
-  {
-    name: "skips-non-executable",
-    args: ["/home/ubuntu/.opencode/bin/opencode", `${nonExec}${delimiter}${binA}`, "linux"],
-    expected: bunA,
-  },
+  ...skipsNonExecutable,
   {
     name: "windows-prefers-bun-exe",
     args: ["C:\\opencode\\opencode.exe", `${empty}${delimiter}${winBin}`, "win32"],

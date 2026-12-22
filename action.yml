@@ -102,6 +102,9 @@ runs:
         # The proof step's verdict: the comment is only made for a report that has this verdict.
         PROOF_VERDICT: ${{ steps.proof.outputs.verdict }}
         GH_TOKEN: ${{ inputs.token || github.token }}
+        # The run's own token, beside the one in use. A step is not given it by default; the helper compares the
+        # two, and only when they are the same does it know it acts as `github-actions[bot]` without a lookup.
+        GITHUB_TOKEN: ${{ github.token }}
         GITHUB_EVENT_NAME: ${{ github.event_name }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         GITHUB_REPOSITORY: ${{ github.repository }}

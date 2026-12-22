@@ -110,10 +110,12 @@ vendor
 - A pattern matches a file, or a directory on the way to it, so a directory pattern leaves out everything
   under it: `vendor` and `vendor/` both leave out the `vendor` tree.
 - `*` stays within one name, `**` crosses directories (`**/*.system.ts` also matches one at the root), and
-  `?`, `[…]` and `{a,b}` work as in shell globs. A leading `/` is allowed and means nothing more.
+  `?`, `[…]` and `{a,b}` work as in shell globs: inside `[…]`, `[`, `{` and `}` are ordinary characters. A
+  leading `/` is allowed and means nothing more.
 - Not supported, and an error that stops the proof before anything runs, naming the file and the line:
-  `!` negation (list what to leave out, not what to keep), `..`, a second leading `/`, a backslash, and an
-  unclosed `[` or `{`. What each entry point then says is in [When the proof cannot run](#when-the-proof-cannot-run).
+  `!` negation (list what to leave out, not what to keep; with or without a leading `/`), `..`, a second
+  leading `/`, a backslash, and an unclosed `[` or `{`. What each entry point then says is in
+  [When the proof cannot run](#when-the-proof-cannot-run).
 
 Dot-directories and `node_modules` are never scanned, with or without the file. The file does not touch
 `strobe.json` detection or the choice of base. `proofkit_tear` and `proofkit_strobe` run the file they are
@@ -212,14 +214,22 @@ too.
 Which comment is updated is decided by who wrote it, not only by the hidden marker. Anyone can put the marker
 in a comment (quoting the bot's comment does), so only a comment by the token's own identity is updated, the
 oldest such one; when there is none, a new comment is posted. With a personal access token or a user-to-server
-token the login is read with `GET /user` and the match is exact. The Actions token and a GitHub App
-installation token cannot read their login; with those, any bot-written marker comment qualifies, newest
-first, and a comment GitHub refuses to let the token edit, or that has vanished, is skipped; the log then
-says that the match was by bot author. A `token` that differs from the run before therefore leaves the
+token the login is read with `GET /user` and the match is exact. The token the run was given needs no lookup:
+it is always `github-actions[bot]`, so the match is exact there too. The helper knows it holds that token when
+the one in use is the run's own `GITHUB_TOKEN`: the action passes that token to the step beside the one in use
+(a step is not given it by default), and with the `token` input left empty the two are the same. Only a GitHub
+App installation token cannot name itself; with one, a bot-written comment whose body opens with the marker qualifies, newest first (one
+that merely quotes a proof comment does not), and a comment GitHub refuses to let the token edit, or that has
+vanished, is skipped; the log then says that the match was by bot author. A refusal is not what protects
+anyone else's comment: with write access GitHub lets a token edit a comment another author wrote, so a
+comment by anyone else is never tried. A `token` that differs from the run before therefore leaves the
 earlier comment alone and adds a new one. Comments that earlier runs already duplicated are left as they
 are: one is updated, none is deleted.
 
-The comment is made only when the proof step produced a verdict, and from the report with that verdict. Text
+The comment is made only when the proof step produced a verdict, and from the report with that verdict. The card
+excerpt is rendered from that report without what a failed `tear` or `strobe` call printed, to stderr or, for a
+bench, to stdout: process output can hold anything a test printed, so it stays in the card on disk, in
+`proof.json` and in the `proof-card` artifact, and the excerpt names the file and says where the output is. Text
 from the repository stays where it is put: the card excerpt sits in a tilde fence one character longer than
 any run of tildes in it, with lines cut at 500 characters and at most 60 lines and 10,000 characters in all
 (a note says when the card was cut), and bench file names are code spans with pipes escaped. An unexpected
@@ -285,8 +295,11 @@ or a directory that cannot be read. Nothing is checked and no card is written, s
   OpenCode gives the model the sentence, and the call counts as failed. It returns no card and no verdict.
 - The CLI prints the fault as its one `error:` line and exits 1.
 
-If the proof ran but `PROOF.md` could not be written (a read-only directory, say), the verdict stands: `/proof`
-reports it and says that no card is on disk, and `proofkit_proof` returns the card's text with the same notice.
+If the proof ran but its files could not be written (a read-only directory, say), the verdict stands: `/proof`
+reports it, and `proofkit_proof` returns the card's text. Both then say what is on disk, as it is: the card is
+written before the report, so a report that could not be written leaves this run's `PROOF.md` there without a
+`proof.json`, and anything else in their place is from an earlier run. Neither says a card is absent when one
+is there.
 
 ## What a repository needs
 
@@ -378,10 +391,13 @@ no credentials or model configured; the live-model rows below used the stored Z.
 | same with `PROOF_PR_BASE=release/1.x` and `PROOF_NO_BASE=true`, then with `PROOF_BASE=origin/master` | the explicit input wins: the card's base is `none found` (A/A), respectively `origin/master`; no line about a pull request base |
 | `PROOF_DIRECTORY=<an empty directory, no git>` with `PROOF_PR_BASE=develop` | the warning, then the proof runs: `UNPROVEN`, exit 2 |
 | `bash scripts/action-proof.sh` with `PROOF_PR_BASE=release/9%0A9`, a ref the checkout does not have | the warning carries `'origin/release/9%250A9'`: the percent sign is written as `%25`, so GitHub shows `%0A` instead of a line break. `git check-ref-format` rejects branch names with `:` or a line break (`x::warning::spoofed`, a name with a newline) and accepts `bug%0Afix`, so a base ref cannot forge a workflow command |
-| `tests/comment.tear.ts`, 26 scenarios against a fake `gh` (offline) | updates only a comment by the token's own login, oldest first; a marker in someone else's comment is ignored and a new comment posted; with a login `GET /user` will not give, bot-written marker comments are tried newest first and a refused one is skipped; a vanished comment leads to a new one; no run writes more than one comment. The body: a card with `~~~` and `~~~~~~~` lines sits in an 8-tilde fence and every card line is inside it; `<script>`, `@everyone`, a link and an image stay inside too; 203 lines with one of 5,000 characters come out as 60 lines of at most 502 characters with a note; bench paths with a backtick, a pipe, `@` and link syntax become one cell each; a run URL that is not a plain address makes no link |
+| `tests/comment.tear.ts`, 35 scenarios against a fake `gh` (offline), three of them with the environment `action.yml` gives the comment step (`action-default-token-foreign-bot-only`, `action-default-token-own-behind-foreign`, `action-custom-token`) | updates only a comment by the token's own login, oldest first; a marker in someone else's comment is ignored and a new comment posted; with a login `GET /user` will not give, bot-written marker comments are tried newest first and a refused one is skipped, and a comment that only quotes a proof comment is not a candidate; the run's own `GITHUB_TOKEN` is matched as `github-actions[bot]` without a lookup, and a foreign bot's marker comment is never written to; in Actions with another token in the `token` input the bot fallback applies and says so; a vanished comment leads to a new one; a run whose tear file and bench both crashed publishes the card without what they printed to stderr or to stdout, with a line in each place; with the environment from `action.yml` and the `token` input empty the identity is known with no login lookup, and a foreign bot's marker comment gets a new comment beside it; no run writes more than one comment. The body: a card with `~~~` and `~~~~~~~` lines sits in an 8-tilde fence and every card line is inside it; `<script>`, `@everyone`, a link and an image stay inside too; 203 lines with one of 5,000 characters come out as 60 lines of at most 502 characters with a note; bench paths with a backtick, a pipe, `@` and link syntax become one cell each; a run URL that is not a plain address makes no link |
 | the same eight times with one defence removed at a time (ownership filter, fence length, code spans, verdict gate, new-comment fallback, bot fallback, report check, excerpt limit) | each removal fails its scenario |
 | on a pull request: a decoy comment written by a user account and carrying the marker, next to the bot's own comment; then the Proof workflow rerun | `proof comment updated (<id>) (the token's login is not readable; matched by bot author)`: the bot's comment was updated, the decoy's body and time were untouched. The default Actions token is refused by `GET /user`, like any installation token |
 | the bot's comment removed, so that only the decoy carried the marker; rerun | `proof comment posted`: a new comment by `github-actions[bot]`, the decoy still untouched; the next rerun updated that new comment and added none |
+| the same decoy beside the bot's comment with the run's own `GITHUB_TOKEN`, after that token's identity was made known without a lookup (`actions-token-exact-identity`, `actions-token-foreign-bot-only`, `actions-run-custom-token`, `app-token-quoted-marker-only`, against a fake `gh`) | `proof comment updated (<id>)` with no note, for the token is `github-actions[bot]` by name; with only a foreign bot's marker comment `proof comment posted`, and no write to it is attempted; a comment that only quotes a proof comment is never a candidate. Before this, a foreign bot's comment was written to and the run relied on GitHub refusing it |
+| `tests/card.tear.ts`, the same report rendered for disk and for a pull request comment (`failed-bench-stdout-kept`, `failed-bench-stdout-left-out`, `verdict-and-refusal-reports-kept`) | a failed bench call's stdout and stderr are in the first and out of the second, the bench named in both and a line left in place; a verdict's report and a refusal's report are in both. Before this, the comment's card still carried the stdout |
+| `action.yml` as `tests/action.tear.ts` reads it | the comment step passes the run's own token beside the one in use: `GITHUB_TOKEN: ${{ github.token }}` next to `GH_TOKEN`. A step is not given `GITHUB_TOKEN` by default, and with the helper's change alone the rule could not apply: on the Proof run of that commit the log still read `matched by bot author`. With the environment built from each manifest and a fake `gh`: with the helper's change alone the default token still wrote to a foreign bot's marker comment; with both it posts a new comment, and updates its own with no note. `tests/comment.tear.ts` runs the helper with that environment as well: without the line, its default-token scenarios write to a foreign bot's comment |
 | `discoverChecks` on this repository, without and with a `.proofkitignore` holding `spikes/repos/**` | 24 tear files and 2 benches, 4 of the tests under `spikes/repos`; then 20 and 0, none under `spikes/repos`. With a third line `!keep` added: it throws `.proofkitignore line 3: `!` negation is not supported: …` |
 | a scratch repository with three passing tear tests, `fast.tear.ts`, `slow.tear.ts` and `vendor/deep/vendored.tear.ts`, through `bun src/cli.ts --dir` | no file: the card covers all three, `PARTIAL`, exit 0. `slow.tear.ts`: the other two. `vendor/`, and `vendor`: `fast` and `slow`. `fast.tear.ts` and `vendor/`: `slow` alone. `**/*.tear.ts`: `UNPROVEN`, exit 2. A second line `!fast.tear.ts`: exit 1, ``error: .proofkitignore line 2: `!` negation is not supported: …``, one line, no card written |
 | the same scratch repository through `bash scripts/action-proof.sh` | `**`: exit 2, `verdict=unproven`, `exit-code=2`; the refused line: exit 1, `verdict=unknown`, `exit-code=1`, with the `error:` line in the step log |
