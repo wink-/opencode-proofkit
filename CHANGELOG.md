@@ -22,7 +22,9 @@ All notable changes to this project are documented here. The format follows
 - The sticky PR comment is never written to another bot's comment. With the token the run was given (the
   default of the `token` input) the helper's own identity is known without a lookup (`github-actions[bot]`,
   always), so the match is exact; before, it tried any bot-written comment carrying the marker, newest
-  first, and relied on GitHub refusing the write, which GitHub does not do for a token with write access. With a GitHub App installation token, which still
+  first, and relied on GitHub refusing the write, which GitHub does not do for a token with write access. The
+  action passes the run's own token to the comment step beside the one in use (a step is not given it by
+  default), which is what lets the helper tell. With a GitHub App installation token, which still
   cannot name itself, a comment qualifies only when the marker opens its body: one that merely quotes a
   proof comment does not. Found by review on #19.
 - When the proof ran but its files could not be written, `/proof` and `proofkit_proof` said that `PROOF.md`

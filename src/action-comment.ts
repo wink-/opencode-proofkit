@@ -181,9 +181,10 @@ function markerComments(repo: string, pr: string, env: NodeJS.ProcessEnv): Marke
 // The login the token acts as, or null when the token cannot read it. A personal access token or a
 // user-to-server token can; the Actions token and GitHub App installation tokens cannot. The Actions token is
 // known without a lookup, though: it always acts as `github-actions[bot]`. The helper sees it when the token in
-// use is the run's own `GITHUB_TOKEN`, as it is by default: the action hands over `GH_TOKEN` set to the `token`
-// input or to that token, and only the second leaves the two equal. Only an installation token is left without
-// a name of its own.
+// use is the run's own `GITHUB_TOKEN`, as it is by default: the action passes that token beside `GH_TOKEN`, set
+// to the `token` input or to that same token, and only the second leaves the two equal. A step is not given
+// `GITHUB_TOKEN` by default, so the action has to pass it; without that line the helper can never tell, and
+// matches by bot author. Only an installation token is left without a name of its own.
 const ACTIONS_BOT = "github-actions[bot]"
 const isActionsToken = (env: NodeJS.ProcessEnv): boolean =>
   env.GITHUB_ACTIONS === "true" && !!env.GITHUB_TOKEN && env.GH_TOKEN === env.GITHUB_TOKEN

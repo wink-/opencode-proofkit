@@ -327,6 +327,7 @@ type Reply =
       commentStepIf: string
       commentStepRun: string
       commentToken: string
+      commentRunToken: string
       commentStepVerdict: string
       proofStepJunit: string
       exampleJunit: boolean
@@ -378,6 +379,7 @@ const actionHost = host<App, Action, Reply, Snap>({
         commentStepIf: String(comment?.if ?? ""),
         commentStepRun: String(comment?.run ?? ""),
         commentToken: String((comment?.env as Record<string, string> | undefined)?.GH_TOKEN ?? ""),
+        commentRunToken: String((comment?.env as Record<string, string> | undefined)?.GITHUB_TOKEN ?? ""),
         commentStepVerdict: String((comment?.env as Record<string, string> | undefined)?.PROOF_VERDICT ?? ""),
         proofStepJunit: String((proof?.env as Record<string, string> | undefined)?.PROOF_JUNIT ?? ""),
         exampleJunit: example.includes("junit: true"),
@@ -495,6 +497,9 @@ export default test<Action, { calls: number }, { action: typeof actionHost }>({
         expect(reply.commentStepIf, "comment step runs on failure").toEqual("always()")
         expect(reply.commentStepRun.includes("src/action-comment.ts"), "comment step runs the helper").toEqual(true)
         expect(reply.commentToken.includes("inputs.token || github.token"), "comment token fallback").toEqual(true)
+        // A step is not given GITHUB_TOKEN by default. Without it the helper cannot know the token in use is the
+        // run's own, and matches its comment by bot author instead of by name.
+        expect(reply.commentRunToken, "comment step passes the run's own token beside the one in use").toEqual("${{ github.token }}")
         expect(reply.commentStepVerdict, "comment step receives the proof step's verdict").toEqual("${{ steps.proof.outputs.verdict }}")
         expect(reply.exampleHasUses, "example uses the action").toEqual(true)
         expect(reply.exampleUploads, "example uploads the card").toEqual(true)
