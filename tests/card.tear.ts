@@ -3,7 +3,7 @@ import { renderCard, type ProofReport } from "../src/proof"
 import type { StrobeResult } from "../src/strobe"
 import type { TearResult } from "../src/tear"
 
-type Action = { Render: { name: string; report: ProofReport } }
+type Action = { Render: { name: string; report: ProofReport; diagnostics?: boolean } }
 type Reply = { name: string; card: string }
 type App = { replies: Reply[] }
 type Snap = { count: number }
@@ -12,7 +12,7 @@ type Snap = { count: number }
 const cardHost = host<App, Action, Reply, Snap>({
   open: () => ({ replies: [] }),
   act(app, action) {
-    const reply = { name: action.Render.name, card: renderCard(action.Render.report) }
+    const reply = { name: action.Render.name, card: renderCard(action.Render.report, { diagnostics: action.Render.diagnostics }) }
     app.replies.push(reply)
     return reply
   },
@@ -56,7 +56,29 @@ const makeReport = (overrides: Partial<ProofReport> & Pick<ProofReport, "verdict
   ...overrides,
 })
 
-const scenarios: { name: string; report: ProofReport }[] = [
+// A bench whose strobe call printed to stdout and to stderr and read no metrics: as `parseStrobeOutput` keeps
+// it, the stdout is the report and the stderr the detail.
+const failedBenchReport = (): ProofReport =>
+  makeReport({
+    verdict: "failed",
+    summary: "At least one check failed. See the failing check below.",
+    strobe: {
+      status: "fail",
+      configured: true,
+      skipped: false,
+      files: [
+        strobeFile({
+          file: "perf/crash.bench.ts",
+          status: "error",
+          report: "STDOUT-SECRET from the failed call",
+          detail: "STDERR-SECRET from the failed call",
+          ms: 0,
+        }),
+      ],
+    },
+  })
+
+const scenarios: { name: string; report: ProofReport; diagnostics?: boolean }[] = [
   {
     name: "no-checks",
     report: makeReport({
@@ -160,6 +182,35 @@ const scenarios: { name: string; report: ProofReport }[] = [
       },
     }),
   },
+  // A bench whose call failed printed to stdout and to stderr; `report` and `detail` are the two. The card on
+  // disk keeps them. The card a pull request comment is made from (`diagnostics: false`) leaves both out.
+  {
+    name: "failed-bench-stdout-kept",
+    report: failedBenchReport(),
+  },
+  {
+    name: "failed-bench-stdout-left-out",
+    report: failedBenchReport(),
+    diagnostics: false,
+  },
+  // A verdict's report and a refusal's report are strobe's own: they stay with the diagnostics off as well.
+  {
+    name: "verdict-and-refusal-reports-kept",
+    report: makeReport({
+      verdict: "failed",
+      summary: "At least one check failed. See the failing check below.",
+      strobe: {
+        status: "fail",
+        configured: true,
+        skipped: false,
+        files: [
+          strobeFile({ file: "perf/refused.bench.ts", status: "refused", report: "strobe refused: the base commit has no such bench", ms: 1200 }),
+          strobeFile({ file: "perf/slow.bench.ts", status: "worse", report: "★ cpu.work            3,896 µs  4,900 µs    +25.8%  +20% … +30%  worse", ms: 28000 }),
+        ],
+      },
+    }),
+    diagnostics: false,
+  },
   {
     name: "dirty-no-base-empty-bench",
     report: makeReport({
@@ -251,12 +302,14 @@ const scenarios: { name: string; report: ProofReport }[] = [
 
 const has = (card: string, needle: string, label: string) => expect(card.includes(needle), label).toEqual(true)
 const lacks = (card: string, needle: string, label: string) => expect(card.includes(needle), label).toEqual(false)
+// The line a card for a pull request comment leaves in place of what a failed call printed.
+const LEFT_OUT_NOTE = "What the failed call printed is not in this comment; it is in the `proof-card` artifact."
 
 export default test<Action, { rendered: number }, { card: typeof cardHost }>({
   id: "proofkit-card",
   description:
-    "Proof cards state the verdict, context, results, skipped/missing checks, what .proofkitignore left out, failures, and not-covered note",
-  maxSteps: 13,
+    "Proof cards state the verdict, context, results, skipped/missing checks, what .proofkitignore left out, failures, and not-covered note; a card made for a pull request comment leaves out what a failed call printed, to either stream",
+  maxSteps: 16,
   hosts: { card: cardHost },
   state: () => ({ rendered: 0 }),
   choices: () => scenarios.map((scenario) => choice<Action>({ Render: scenario })),
@@ -344,6 +397,23 @@ export default test<Action, { rendered: number }, { card: typeof cardHost }>({
         )
         has(card, "report body line", `${name}: strobe report body`)
         has(card, "  stderr detail line", `${name}: strobe detail`)
+      }
+      if (name === "failed-bench-stdout-kept") {
+        has(card, "- `perf/crash.bench.ts`: **error**, working tree against `origin/main`, 0.0 s", `${name}: the failed bench is named`)
+        has(card, "STDOUT-SECRET from the failed call", `${name}: the card on disk keeps the stdout`)
+        has(card, "  STDERR-SECRET from the failed call", `${name}: the card on disk keeps the stderr`)
+        lacks(card, LEFT_OUT_NOTE, `${name}: nothing is left out of the card on disk`)
+      }
+      if (name === "failed-bench-stdout-left-out") {
+        has(card, "- `perf/crash.bench.ts`: **error**, working tree against `origin/main`, 0.0 s", `${name}: the failed bench is still named`)
+        lacks(card, "STDOUT-SECRET", `${name}: the stdout is not published`)
+        lacks(card, "STDERR-SECRET", `${name}: the stderr is not published`)
+        expect(card.split(LEFT_OUT_NOTE).length - 1, `${name}: one line in its place`).toEqual(1)
+      }
+      if (name === "verdict-and-refusal-reports-kept") {
+        has(card, "strobe refused: the base commit has no such bench", `${name}: a refusal's report stays`)
+        has(card, "★ cpu.work", `${name}: a verdict's report stays`)
+        lacks(card, LEFT_OUT_NOTE, `${name}: nothing is left out`)
       }
       if (name === "dirty-no-base-empty-bench") {
         has(

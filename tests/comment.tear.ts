@@ -63,7 +63,8 @@ const card = ["# Proof card", "", "**PARTIAL.** Some checks passed; the others w
 const BOT = "github-actions[bot]"
 
 // A run in which a tear file and a bench both failed before producing a result: `detail` is what each call
-// printed, and the card on disk keeps it. None of it may reach a published comment.
+// printed to stderr, the bench's `report` is what it printed to stdout, and the card on disk keeps both. None of
+// it may reach a published comment. (A bench whose stderr is empty keeps its stdout as the detail as well.)
 const withDiagnostics: ProofReport = {
   ...report,
   tear: {
@@ -92,7 +93,7 @@ const withDiagnostics: ProofReport = {
         warned: false,
         primaries: [],
         warnings: [],
-        report: "",
+        report: "STDOUT-SECRET from strobe",
         ms: 1,
         detail: "DIAGNOSTIC-SECRET from strobe's stderr",
       },
@@ -415,7 +416,8 @@ export default test<Action, { calls: number }, { comment: typeof commentHost }>(
       expect(reply.body.includes("RAW-LOG-SECRET"), `${reply.name}: raw logs excluded`).toEqual(false)
       expect(reply.body.includes("CARD-FILE-TEXT-SECRET"), `${reply.name}: the card file's own text is not published`).toEqual(false)
       if (scenario.name === "diagnostics-left-out") {
-        expect(reply.body.includes("DIAGNOSTIC-SECRET"), `${reply.name}: what the failed calls printed is not published`).toEqual(false)
+        expect(reply.body.includes("DIAGNOSTIC-SECRET"), `${reply.name}: what the failed calls printed to stderr is not published`).toEqual(false)
+        expect(reply.body.includes("STDOUT-SECRET"), `${reply.name}: what the failed bench printed to stdout is not published either`).toEqual(false)
         expect(reply.body.includes("`tests/crash.tear.ts`: **error**"), `${reply.name}: the tear file is still named, with its status`).toEqual(true)
         expect(reply.body.includes("`perf/crash.bench.ts`: **error**"), `${reply.name}: the bench is still named, with its status`).toEqual(true)
         expect(reply.body.split(LEFT_OUT_NOTE).length - 1, `${reply.name}: one line in place of each failed call's output`).toEqual(2)

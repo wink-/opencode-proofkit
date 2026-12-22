@@ -206,9 +206,11 @@ function leftOut(kind: string, files: string[], every: boolean): string | null {
     : `${count(files.length)} (${kind}) left out by \`.proofkitignore\`, not run: ${listed}${more}.`
 }
 
-// `diagnostics: false` leaves out what a failed `tear` or `strobe` call printed (its `detail`): process output
-// can hold anything a test printed, so the card published in a pull request comment is rendered without it.
-// The card on disk and `proof.json` keep it, and the line left in its place says where it is.
+// `diagnostics: false` leaves out what a failed `tear` or `strobe` call printed: process output can hold anything
+// a test printed, so the card published in a pull request comment is rendered without it. For strobe that is the
+// `detail` and the `report` both: when no metrics were read, the report is the call's stdout as the detail is its
+// stderr. A verdict's or a refusal's report is strobe's own and stays. The card on disk and `proof.json` keep
+// everything, and the line left in its place says where it is.
 export function renderCard(report: ProofReport, options: { diagnostics?: boolean } = {}): string {
   const showDiagnostics = options.diagnostics !== false
   const { repo, tear, strobe } = report
@@ -274,7 +276,8 @@ export function renderCard(report: ProofReport, options: { diagnostics?: boolean
       ? `; experiment \`${file.experiment}\` (open with \`strobe report experiment ${file.experiment} --open\`)`
       : ""
     out.push(`- \`${file.file}\`: **${file.status}**${file.warned ? " (warned)" : ""}, ${label}, ${(file.ms / 1000).toFixed(1)} s${open}`)
-    if (file.report) out.push("", ...file.report.split("\n"))
+    // A call that failed left a `detail`; its report is then what it printed, not a report.
+    if (file.report && (showDiagnostics || !file.detail)) out.push("", ...file.report.split("\n"))
     if (file.detail) {
       if (showDiagnostics) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
       else out.push("", "  What the failed call printed is not in this comment; it is in the `proof-card` artifact.")

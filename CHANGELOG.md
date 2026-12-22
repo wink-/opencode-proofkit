@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows
 - The sticky PR comment no longer publishes what a failed `tear` or `strobe` call printed. Its card excerpt
   was the first 60 lines of `PROOF.md`, which keeps that output; it is now rendered from the report without
   it, names each file that failed all the same, and says where the output is (the `proof-card` artifact).
-  Process output can hold anything a test printed. Found by review on #10.
+  Process output can hold anything a test printed. What a failed bench call wrote to stdout, kept as its
+  report, is left out as well; a verdict's report stays. Found by review on #10 and #37.
 - The sticky PR comment is never written to another bot's comment. With the token the run was given (the
   default of the `token` input) the helper's own identity is known without a lookup (`github-actions[bot]`,
   always), so the match is exact; before, it tried any bot-written comment carrying the marker, newest
