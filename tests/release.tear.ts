@@ -89,6 +89,16 @@ const scenarios: Scenario[] = [
   { name: "valid", ok: true, notes: "Sticky PR comment reporter" },
   { name: "valid-tag", tag: "v0.1.1", ok: true, notes: "Sticky PR comment reporter" },
   { name: "invalid-package-version", fixture: { version: "0.1", changelog: BASE_CHANGELOG.replace("0.1.1", "0.1") }, error: "not semver" },
+  // SemVer's own rules for what follows the core: no empty identifier, and no leading zero in a numeric
+  // prerelease identifier. Each of these passed the pattern before.
+  { name: "prerelease-numeric-identifier-leading-zero", fixture: { version: "0.1.1-01", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1-01") }, error: "not semver" },
+  { name: "prerelease-identifier-empty", fixture: { version: "0.1.1-alpha..1", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1-alpha..1") }, error: "not semver" },
+  { name: "prerelease-identifier-trailing-dot", fixture: { version: "0.1.1-rc.", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1-rc.") }, error: "not semver" },
+  { name: "build-identifier-empty", fixture: { version: "0.1.1+.", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1+.") }, error: "not semver" },
+  { name: "build-identifier-double-dot", fixture: { version: "0.1.1+build..5", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1+build..5") }, error: "not semver" },
+  // What it allows: a prerelease with numbered identifiers, and a build whose identifiers keep their zeroes.
+  { name: "valid-prerelease", fixture: { version: "0.1.1-rc.1", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1-rc.1") }, tag: "v0.1.1-rc.1", ok: true, notes: "Sticky PR comment reporter" },
+  { name: "valid-build", fixture: { version: "0.1.1+build.005", changelog: BASE_CHANGELOG.replaceAll("0.1.1", "0.1.1+build.005") }, ok: true, notes: "Sticky PR comment reporter" },
   {
     name: "changelog-latest-mismatch",
     fixture: { changelog: BASE_CHANGELOG.replace("## [0.1.1] - 2026-12-19", "## [0.1.0] - 2026-12-19").replace("[0.1.1]:", "[0.1.0]:") },
@@ -104,6 +114,9 @@ const scenarios: Scenario[] = [
   { name: "unreleased-dev-ok", fixture: { changelog: UNRELEASED_CHANGELOG }, ok: true, notes: "Sticky PR comment reporter" },
   { name: "tag-mismatch", tag: "v0.1.0", error: "does not match package version" },
   { name: "tag-bad-format", tag: "0.1.1", error: "is not v<semver>" },
+  // The tag is held to the same SemVer, identifiers included.
+  { name: "tag-prerelease-numeric-identifier-leading-zero", tag: "v0.1.1-01", error: "is not v<semver>" },
+  { name: "tag-build-identifier-empty", tag: "v0.1.1+.", error: "is not v<semver>" },
   { name: "missing-server-export", fixture: { removeServerExport: true }, error: 'exports["./server"] is missing' },
   { name: "local-name-mismatch", fixture: { localName: "other-plugin" }, error: "differs from package.json" },
   { name: "missing-link", fixture: { changelog: BASE_CHANGELOG.replace("[0.1.1]: https://github.com/wink-/opencode-proofkit/releases/tag/v0.1.1\n", "") }, error: "missing the [0.1.1]: release link" },
@@ -275,9 +288,10 @@ export default test<Action, { calls: number }, { release: typeof releaseHost }>(
       }
       if (scenario.ok) {
         expect(reply.errors, `${reply.name}: no errors`).toEqual([])
-        expect(reply.version, `${reply.name}: version`).toEqual("0.1.1")
+        const version = scenario.fixture?.version ?? "0.1.1"
+        expect(reply.version, `${reply.name}: version`).toEqual(version)
         expect(reply.notes.includes(scenario.notes ?? ""), `${reply.name}: notes`).toEqual(true)
-        expect(reply.notes.includes("[0.1.1]:"), `${reply.name}: notes exclude link definitions`).toEqual(false)
+        expect(reply.notes.includes(`[${version}]:`), `${reply.name}: notes exclude link definitions`).toEqual(false)
         expect(reply.notes.includes("Unreleased"), `${reply.name}: notes come from the released section`).toEqual(false)
       }
     })

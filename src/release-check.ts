@@ -7,8 +7,15 @@ import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+// SemVer 2.0.0, whole. The core has no leading zeroes; a prerelease is dot-separated identifiers, and a
+// numeric one has no leading zero; a build is dot-separated identifiers of alphanumerics and hyphens. A
+// looser pattern let `0.1.1-01`, `0.1.1-alpha..1` and `0.1.1+.` through the gate.
+const CORE = "(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)"
+const IDENTIFIER = "(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)"
+const PRERELEASE = `${IDENTIFIER}(?:\\.${IDENTIFIER})*`
+const BUILD = "[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*"
+const SEMVER = new RegExp(`^${CORE}(?:-${PRERELEASE})?(?:\\+${BUILD})?$`)
+const TAG = new RegExp(`^v${CORE}(?:-${PRERELEASE})?(?:\\+${BUILD})?$`)
 const HEADING = /^## \[([^\]]+)\](?:\s+-\s+(\d{4}-\d{2}-\d{2}))?\s*$/
 const UNRELEASED = /^## \[?Unreleased\]?\s*$/
 const LINK = /^\[([^\]]+)\]:\s+(\S+)\s*$/

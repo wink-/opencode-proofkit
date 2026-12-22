@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   written left this run's card there, and files from an earlier run could be there as well. Both now say
   what is on disk: this run's card without its report, files from an earlier run, or nothing. Found by
   review on #29.
+- The release preflight's version check accepts only whole SemVer 2.0.0. `0.1.1-01`, `0.1.1-alpha..1` and
+  `0.1.1+.` passed it before, in `package.json` and in a tag; a prerelease with numbered identifiers and a
+  build are still accepted. Found by review on #11.
 
 ## [0.1.8] - 2026-12-19
 
