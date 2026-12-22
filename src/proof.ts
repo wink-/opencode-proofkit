@@ -206,7 +206,11 @@ function leftOut(kind: string, files: string[], every: boolean): string | null {
     : `${count(files.length)} (${kind}) left out by \`.proofkitignore\`, not run: ${listed}${more}.`
 }
 
-export function renderCard(report: ProofReport): string {
+// `diagnostics: false` leaves out what a failed `tear` or `strobe` call printed (its `detail`): process output
+// can hold anything a test printed, so the card published in a pull request comment is rendered without it.
+// The card on disk and `proof.json` keep it, and the line left in its place says where it is.
+export function renderCard(report: ProofReport, options: { diagnostics?: boolean } = {}): string {
+  const showDiagnostics = options.diagnostics !== false
   const { repo, tear, strobe } = report
   const out: string[] = []
   out.push("# Proof card", "")
@@ -246,7 +250,10 @@ export function renderCard(report: ProofReport): string {
       out.push(`  - ${failure.message}${shrunk}`, "", "  ```", ...failure.steps.map((step) => `  ${step}`), "  ```", "")
       out.push(`  Replay: \`${failure.replay}\``)
     }
-    if (file.detail) out.push("  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+    if (file.detail) {
+      if (showDiagnostics) out.push("  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+      else out.push("  - What the failed call printed is not in this comment; it is in the `proof-card` artifact.")
+    }
   }
 
   out.push("", "## Performance", "")
@@ -268,7 +275,10 @@ export function renderCard(report: ProofReport): string {
       : ""
     out.push(`- \`${file.file}\`: **${file.status}**${file.warned ? " (warned)" : ""}, ${label}, ${(file.ms / 1000).toFixed(1)} s${open}`)
     if (file.report) out.push("", ...file.report.split("\n"))
-    if (file.detail) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+    if (file.detail) {
+      if (showDiagnostics) out.push("", "  ```", ...file.detail.split("\n").map((line) => `  ${line}`), "  ```")
+      else out.push("", "  What the failed call printed is not in this comment; it is in the `proof-card` artifact.")
+    }
   }
   if (strobe.files.some((file) => file.status === "unclear")) {
     out.push(

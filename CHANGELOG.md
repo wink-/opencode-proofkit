@@ -15,6 +15,16 @@ All notable changes to this project are documented here. The format follows
   `.proofkitignore` line "unclosed": inside `[…]` they are ordinary characters, as in shell globs and as Bun
   reads them. A `[` or `{` that is really unclosed is still refused, now naming the one that is open. Found by
   review on #21.
+- The sticky PR comment no longer publishes what a failed `tear` or `strobe` call printed. Its card excerpt
+  was the first 60 lines of `PROOF.md`, which keeps that output; it is now rendered from the report without
+  it, names each file that failed all the same, and says where the output is (the `proof-card` artifact).
+  Process output can hold anything a test printed. Found by review on #10.
+- The sticky PR comment is never written to another bot's comment. With the token the run was given (the
+  default of the `token` input) the helper's own identity is known without a lookup (`github-actions[bot]`,
+  always), so the match is exact; before, it tried any bot-written comment carrying the marker, newest
+  first, and relied on GitHub refusing the write, which GitHub does not do for a token with write access. With a GitHub App installation token, which still
+  cannot name itself, a comment qualifies only when the marker opens its body: one that merely quotes a
+  proof comment does not. Found by review on #19.
 
 ## [0.1.8] - 2026-12-19
 

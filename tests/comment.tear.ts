@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { choice, expect, host, test } from "@anomaly/tear/mbt"
 import { commentBody, excerpt, type Excerpt } from "../src/action-comment"
-import type { ProofReport } from "../src/proof"
+import { renderCard, type ProofReport } from "../src/proof"
 
 const root = mkdtempSync(join(tmpdir(), "proofkit-comment-"))
 process.once("exit", () => rmSync(root, { recursive: true, force: true }))
@@ -58,16 +58,64 @@ const report: ProofReport = {
   verdict: "partial",
   summary: "Some checks passed; the others were not assessed.",
 }
+// A card as text, for the scenarios that hand `commentBody` whatever a repository might put in one.
 const card = ["# Proof card", "", "**PARTIAL.** Some checks passed; the others were not assessed.", "", "CARD-EXCERPT-MARKER", ""].join("\n")
 const BOT = "github-actions[bot]"
+
+// A run in which a tear file and a bench both failed before producing a result: `detail` is what each call
+// printed, and the card on disk keeps it. None of it may reach a published comment.
+const withDiagnostics: ProofReport = {
+  ...report,
+  tear: {
+    status: "error",
+    files: [
+      {
+        file: "tests/crash.tear.ts",
+        status: "error",
+        tests: [],
+        failures: [],
+        ms: 1,
+        detail: "DIAGNOSTIC-SECRET from tear's stderr\n    at somewhere in the runner",
+      },
+    ],
+    skipped: false,
+  },
+  strobe: {
+    status: "error",
+    configured: true,
+    skipped: false,
+    files: [
+      {
+        file: "perf/crash.bench.ts",
+        mode: "compare",
+        status: "error",
+        warned: false,
+        primaries: [],
+        warnings: [],
+        report: "",
+        ms: 1,
+        detail: "DIAGNOSTIC-SECRET from strobe's stderr",
+      },
+    ],
+  },
+}
 
 type Scenario = {
   name: string
   env?: Record<string, string>
   // What proof.json holds instead of the report.
   json?: string
-  // Marker comments already on the pull request: id, login, type per line, oldest first.
+  // What PROOF.md holds beside it; by default a card that is not this run's, since its text is not published:
+  // the excerpt is rendered from the report.
+  cardFile?: string
+  // Marker comments already on the pull request: id, login, type per line, oldest first; a fourth column,
+  // `false`, for a comment that carries the marker behind other text, as a quotation of one of ours does.
   comments?: string
+  // The token in use is the one the run was given: `GH_TOKEN` and `GITHUB_TOKEN` carry the same value, as when
+  // the action leaves its `token` input empty. It acts as `github-actions[bot]`, and `gh api user` is refused.
+  actionsToken?: boolean
+  // The run is in Actions, but the `token` input carries another token: `GH_TOKEN` differs from `GITHUB_TOKEN`.
+  customInActions?: boolean
   // What `gh api user` answers; empty when the token cannot read its own login (a GitHub App installation token).
   login?: string
   // Comment ids GitHub refuses to let this identity edit, and ids that no longer exist.
@@ -80,6 +128,8 @@ type Scenario = {
   // The writes it must attempt, in order, and how the last one ends.
   calls?: string[]
   result?: "posted" | "updated"
+  // What the Model tests cell of the table says; by default the report's "1 file, 48/50 runs passed, 2 failed".
+  tearStats?: string
 }
 
 const scenarios: Scenario[] = [
@@ -104,8 +154,9 @@ const scenarios: Scenario[] = [
   // A custom token acts as its own login; the Actions bot's comment is not its own.
   { name: "custom-login", login: "alice", comments: `111\t${BOT}\tBot\n222\talice\tUser`, calls: ["PATCH 222"], result: "updated" },
   { name: "custom-login-foreign-bot-only", login: "alice", comments: `111\t${BOT}\tBot`, calls: ["POST comments"], result: "posted" },
-  // The Actions token and GitHub App installation tokens cannot read their login: bot-written marker
-  // comments are tried newest first.
+  // The Actions token and GitHub App installation tokens cannot read their login from the API: bot-written
+  // marker comments are tried newest first, and one that carries the marker behind other text is not one of
+  // ours, so a quotation never qualifies.
   {
     name: "app-token-newest-bot",
     login: "",
@@ -122,8 +173,59 @@ const scenarios: Scenario[] = [
     calls: ["PATCH 111", "POST comments"],
     result: "posted",
   },
+  {
+    name: "app-token-quoted-marker-only",
+    login: "",
+    comments: "111\tquote-app[bot]\tBot\tfalse",
+    calls: ["POST comments"],
+    result: "posted",
+  },
+  {
+    name: "app-token-own-behind-a-quotation",
+    login: "",
+    comments: "111\tquote-app[bot]\tBot\tfalse\n222\tmy-app[bot]\tBot",
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
+  // The Actions token needs no lookup: it is `github-actions[bot]`, so the match is exact, and a foreign
+  // bot's comment is never written to, although `GET /user` is refused as for any installation token.
+  {
+    name: "actions-token-exact-identity",
+    actionsToken: true,
+    login: "",
+    comments: "111\tother-app[bot]\tBot\n222\tgithub-actions[bot]\tBot",
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
+  {
+    name: "actions-token-foreign-bot-only",
+    actionsToken: true,
+    login: "",
+    comments: "111\tother-app[bot]\tBot",
+    calls: ["POST comments"],
+    result: "posted",
+  },
+  // In Actions with the `token` input set to another token that cannot name itself: as with any installation
+  // token, bot-written comments that open with the marker are tried newest first, and the log says so.
+  {
+    name: "actions-run-custom-token",
+    customInActions: true,
+    login: "",
+    comments: "111\tother-app[bot]\tBot\n222\tmy-app[bot]\tBot",
+    calls: ["PATCH 222"],
+    result: "updated",
+  },
   // A comment that was ours and is gone must not keep a new one from being posted.
   { name: "own-comment-gone", comments: `123\t${BOT}\tBot`, gone: "123", calls: ["PATCH 123", "POST comments"], result: "posted" },
+  // What a failed call printed stays out of the published comment, though the card on disk holds all of it.
+  {
+    name: "diagnostics-left-out",
+    json: JSON.stringify(withDiagnostics),
+    cardFile: renderCard(withDiagnostics),
+    tearStats: "1 file, 0/0 runs passed",
+    calls: ["POST comments"],
+    result: "posted",
+  },
 ]
 
 // A report with bench results: `status` is the folded status of the whole performance check.
@@ -207,7 +309,7 @@ const commentHost = host<App, Action, Reply, Snap>({
       const emptyDir = join(caseRoot, "empty")
       mkdirSync(emptyDir, { recursive: true })
       writeFileSync(join(proofDir, "proof.json"), scenario.json ?? JSON.stringify(report))
-      writeFileSync(join(proofDir, "PROOF.md"), card)
+      writeFileSync(join(proofDir, "PROOF.md"), scenario.cardFile ?? "CARD-FILE-TEXT-SECRET\n")
       writeFileSync(join(proofDir, "run.log"), "RAW-LOG-SECRET\n")
       const calls = join(caseRoot, "calls.txt")
       const body = join(caseRoot, "body.md")
@@ -225,7 +327,8 @@ const commentHost = host<App, Action, Reply, Snap>({
           PROOF_COMMENT: "true",
           PROOF_DIRECTORY: scenario.name === "missing-proof" ? emptyDir : proofDir,
           PROOF_VERDICT: "partial",
-          GH_TOKEN: "test-token",
+          GH_TOKEN: scenario.actionsToken ? "the-run-token" : "test-token",
+          ...(scenario.actionsToken || scenario.customInActions ? { GITHUB_TOKEN: "the-run-token", GITHUB_ACTIONS: "true" } : {}),
           GITHUB_EVENT_NAME: "pull_request",
           PR_NUMBER: "1",
           GITHUB_REPOSITORY: "owner/repo",
@@ -265,14 +368,17 @@ function fenceParts(body: string) {
   return { lines, open, width, close, inside: lines.slice(open + 1, close), after: lines.slice(close + 1), outside: [...lines.slice(0, open + 1), ...lines.slice(close + 1)] }
 }
 
+// What every comment holds. The tear cell is checked apart, since a scenario's report may count differently.
 const CARD_CHECKS: [string, string][] = [
   ["hidden marker", "<!-- proofkit:proof-card -->\n"],
   ["verdict heading", "## Proofkit: PARTIAL"],
   ["summary", "Some checks passed; the others were not assessed."],
-  ["tear stats", "48/50 runs passed"],
   ["run link", "[Workflow run](https://github.com/owner/repo/actions/runs/1)"],
-  ["card excerpt", "CARD-EXCERPT-MARKER"],
+  // Rendered from the report, so the comment says this whatever PROOF.md holds.
+  ["card excerpt", "- Repository `repo`, branch `main`, commit `abc1234567`"],
 ]
+// The line the published card leaves in place of what a failed call printed.
+const LEFT_OUT_NOTE = "What the failed call printed is not in this comment; it is in the `proof-card` artifact."
 
 export default test<Action, { calls: number }, { comment: typeof commentHost }>({
   id: "proofkit-pr-comment",
@@ -302,10 +408,18 @@ export default test<Action, { calls: number }, { comment: typeof commentHost }>(
       expect(reply.calls, `${reply.name}: writes in order`).toEqual(scenario.calls ?? [])
       expect(reply.stdout.includes(`proof comment ${scenario.result}`), `${reply.name}: result`).toEqual(true)
       expect(reply.stdout.includes("matched by bot author"), `${reply.name}: says when the match was not exact`).toEqual(
-        scenario.result === "updated" && scenario.login === "",
+        scenario.result === "updated" && scenario.login === "" && !scenario.actionsToken,
       )
       for (const [label, needle] of CARD_CHECKS) expect(reply.body.includes(needle), `${reply.name}: ${label}`).toEqual(true)
+      expect(reply.body.includes(`| Model tests | ${scenario.tearStats ?? "1 file, 48/50 runs passed, 2 failed"} |`), `${reply.name}: tear stats`).toEqual(true)
       expect(reply.body.includes("RAW-LOG-SECRET"), `${reply.name}: raw logs excluded`).toEqual(false)
+      expect(reply.body.includes("CARD-FILE-TEXT-SECRET"), `${reply.name}: the card file's own text is not published`).toEqual(false)
+      if (scenario.name === "diagnostics-left-out") {
+        expect(reply.body.includes("DIAGNOSTIC-SECRET"), `${reply.name}: what the failed calls printed is not published`).toEqual(false)
+        expect(reply.body.includes("`tests/crash.tear.ts`: **error**"), `${reply.name}: the tear file is still named, with its status`).toEqual(true)
+        expect(reply.body.includes("`perf/crash.bench.ts`: **error**"), `${reply.name}: the bench is still named, with its status`).toEqual(true)
+        expect(reply.body.split(LEFT_OUT_NOTE).length - 1, `${reply.name}: one line in place of each failed call's output`).toEqual(2)
+      }
     })
   },
 })
